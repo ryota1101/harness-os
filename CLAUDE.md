@@ -13,7 +13,7 @@ Fresh-task read order (the SessionStart hook already injects a summary — read 
 
 ## Task tiers
 
-Ceremony scales with task size. Rule of thumb: if you can describe the diff in one sentence, it is S.
+Ceremony scales with task size. Rule of thumb: if you can describe the diff in one sentence, it is S. Unsure what to do or which tier applies — run /go; it triages state and dispatches.
 
 | Tier | Qualifies | Workflow |
 |------|-----------|----------|
@@ -71,7 +71,7 @@ These five gates are never automated away. Hooks add deterministic escalation fo
 
 ## Hook-enforced boundaries
 
-Writes to .env*/secrets, lockfiles, .git internals, key material, and finalized ADRs are blocked (ADRs accept only a status-line edit for supersession; changing a decision means a superseding ADR). Destructive bash (rm -rf on root/home, curl|sh, force-push to main, etc.) is denied; risky-but-legitimate commands (force push, git reset --hard, git clean -f, DROP TABLE, destructive cloud-CLI operations — terraform destroy, aws/gcloud/az deletes, kubectl delete on cluster-level resources) are escalated to the human. Do not try to work around a block — it is policy, not a bug. Ask the human.
+A Stop gate enforces rule 4: ending a turn after code edits requires a passing full `python3 scripts/checks.py` run after the last edit (doc/meta edits exempt). Writes to .env*/secrets, lockfiles, .git internals, key material, and finalized ADRs are blocked (ADRs accept only a status-line edit for supersession; changing a decision means a superseding ADR). Destructive bash (rm -rf on root/home, curl|sh, force-push to main, etc.) is denied; risky-but-legitimate commands (force push, git reset --hard, git clean -f, DROP TABLE, destructive cloud-CLI operations — terraform destroy, aws/gcloud/az deletes, kubectl delete on cluster-level resources) are escalated to the human. Do not try to work around a block — it is policy, not a bug. Ask the human.
 
 ## Maintaining the harness
 

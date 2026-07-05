@@ -23,7 +23,7 @@ import re
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from _lib import log, project_dir, read_stdin_json, run_failopen
+from _lib import append_jsonl, log, read_stdin_json, run_failopen
 
 # --- file-write protection ---------------------------------------------------
 
@@ -147,22 +147,16 @@ BASH_ASK = [
 ]
 
 
-def audit_bash(command: str) -> None:
-    try:
-        import datetime
-        d = os.path.join(project_dir(), ".claude", "logs")
-        os.makedirs(d, exist_ok=True)
-        rec = {"ts": datetime.datetime.now().isoformat(timespec="seconds"),
-               "command": command[:2000]}
-        with open(os.path.join(d, "bash-audit.jsonl"), "a", encoding="utf-8") as f:
-            f.write(json.dumps(rec, ensure_ascii=False) + "\n")
-    except Exception:
-        pass
+def audit_bash(command: str, payload: dict) -> None:
+    append_jsonl("bash-audit.jsonl",
+                 session=payload.get("session_id", ""),
+                 cwd=payload.get("cwd", ""),
+                 command=command[:2000])
 
 
-def check_bash(tool_input: dict) -> None:
+def check_bash(tool_input: dict, payload: dict) -> None:
     command = tool_input.get("command", "") or ""
-    audit_bash(command)
+    audit_bash(command, payload)
     for pattern, reason in BASH_DENY:
         if pattern.search(command):
             deny("Bash", command[:120], reason)
@@ -177,7 +171,7 @@ def main() -> None:
     tool_input = payload.get("tool_input", {}) or {}
 
     if tool_name == "Bash":
-        check_bash(tool_input)
+        check_bash(tool_input, payload)
     elif tool_name in ("Edit", "Write", "NotebookEdit"):
         check_file_write(tool_name, tool_input)
     elif tool_name == "MultiEdit":

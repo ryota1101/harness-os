@@ -15,7 +15,7 @@ import subprocess
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from _lib import log, project_dir, read_stdin_json, run_failopen
+from _lib import append_jsonl, log, project_dir, read_stdin_json, run_failopen
 
 
 def load_toolchain() -> dict:
@@ -46,6 +46,10 @@ def main() -> None:
 
     root = project_dir()
     rel = os.path.relpath(path, root).replace("\\", "/")
+
+    # Evidence trail for the Stop gate (stop_gate.py): which files this session
+    # edited, so "checks ran after the last code edit" is decidable.
+    append_jsonl("edits.jsonl", session=payload.get("session_id", ""), file=rel)
 
     for entry in load_toolchain().get("format", []):
         if not entry.get("enabled"):

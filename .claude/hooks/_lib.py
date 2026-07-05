@@ -17,20 +17,24 @@ def project_dir() -> str:
     return os.environ.get("CLAUDE_PROJECT_DIR") or os.getcwd()
 
 
-def log(event: str, **fields) -> None:
-    """Append a JSONL record to .claude/logs/hooks.jsonl. Never raises."""
+def append_jsonl(filename: str, **fields) -> None:
+    """Append a timestamped record to .claude/logs/<filename>. Never raises."""
     try:
         d = os.path.join(project_dir(), ".claude", "logs")
         os.makedirs(d, exist_ok=True)
         rec = {
             "ts": datetime.datetime.now().isoformat(timespec="seconds"),
-            "event": event,
             **fields,
         }
-        with open(os.path.join(d, "hooks.jsonl"), "a", encoding="utf-8") as f:
+        with open(os.path.join(d, filename), "a", encoding="utf-8") as f:
             f.write(json.dumps(rec, ensure_ascii=False) + "\n")
     except Exception:
         pass
+
+
+def log(event: str, **fields) -> None:
+    """Append a JSONL record to .claude/logs/hooks.jsonl. Never raises."""
+    append_jsonl("hooks.jsonl", event=event, **fields)
 
 
 def read_stdin_json() -> dict:

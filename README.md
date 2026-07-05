@@ -57,7 +57,7 @@ Five principles drive every design choice in this repo. Cite them when tuning it
     notify.py                Notification: desktop notification when the agent needs input
   agents/                    4 read-only reviewer subagents (see Subagents)
     code-reviewer.md         security-reviewer.md   spec-auditor.md   verifier.md
-  skills/                    13 skills, one directory each with SKILL.md (see Skills reference)
+  skills/                    14 skills, one directory each with SKILL.md (see Skills reference)
   workflows/
     review-pipeline.js       Saved workflow: parallel review subagents over a diff
     audit-codebase.js        Saved workflow: full-codebase audit fan-out
@@ -132,6 +132,7 @@ have `disable-model-invocation: true` — only a human can start them.
 
 | Skill | Invocation | What it does | Human gate |
 |-------|------------|--------------|------------|
+| /go | `/go [issue-id]` | Entry point: triage repo state (handoff, in-progress issue, ready queue, diff) and dispatch to the right skill/tier | No |
 | /spec | `/spec <feature>` | Interview -> requirements.md | Yes — approval before design |
 | /design | `/design <feature>` | design.md + tasks.md from approved requirements | Yes — approval before work |
 | /work | `/work <issue-id>` | Execute exactly one task, TDD | No |
@@ -169,7 +170,8 @@ All wiring lives in `.claude/settings.json`. Every hook logs its decision as a J
 | Event | Matcher | Script | Behavior |
 |-------|---------|--------|----------|
 | PreToolUse | Write/Edit/Bash | hooks/pre_tool_guard.py | Deny writes to .env*, lockfiles, .git internals, key material, secrets dirs; finalized ADRs immutable (status-line edit allowed for supersession); bash DENY list (rm -rf on root/home, curl-pipe-sh, mkfs, fork bomb, chmod 777 /, force-push to main); bash ASK list escalated to the human (force push, git reset --hard, git clean -f, git checkout ., dd to device, DROP/TRUNCATE TABLE, destructive cloud-CLI ops: terraform destroy / unattended apply, aws/gcloud/az delete-terminate, kubectl delete on namespaces/stateful resources, helm uninstall, docker prune -a) |
-| PostToolUse | Write/Edit | hooks/post_edit.py | Auto-format the edited file via toolchain.json; never blocks |
+| PostToolUse | Write/Edit | hooks/post_edit.py | Log the edit to .claude/logs/edits.jsonl (evidence for the Stop gate), then auto-format the edited file via toolchain.json; never blocks |
+| Stop | — | hooks/stop_gate.py | Block ending the turn while code edits lack evidence: a full `scripts/checks.py` run must pass after the session's last code edit (doc/meta edits exempt). Nudges once per stop (`stop_hook_active` loop guard), then yields |
 | SessionStart | startup/resume | hooks/session_context.py | Inject docs/STATUS.md head, issue queue brief, git state, codemap freshness, fresh-task read order |
 | SessionStart | compact | hooks/compact_context.py | Re-inject invariants after context compaction |
 | Notification | * | hooks/notify.py | Desktop notification when the agent needs input |

@@ -106,7 +106,7 @@ Claude Code を「設計どおりに動く開発者」として運用するた�
 以下をコピーする。
 
 1. `.claude/settings.json` と `.claude/hooks/` — フック一式
-2. `.claude/skills/` — 13スキル
+2. `.claude/skills/` — 14スキル（入口は `/go`）
 3. `.claude/agents/` — 4サブエージェント (code-reviewer / security-reviewer / spec-auditor / verifier)
 4. `.claude/workflows/` — review-pipeline.js / audit-codebase.js
 5. `.claude/toolchain.json` — コピー後、自分のスタック用に `enabled: true` へ

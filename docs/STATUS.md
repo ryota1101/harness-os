@@ -2,14 +2,15 @@
 
 # Status
 
-updated: 2026-07-04
+updated: 2026-07-05
 
 ## Now
 
 - Hardening the harness itself. Model/effort router design is at v0.2
   (docs/specs/model-effort-router/design.md) — next concrete step is the Phase 0
   hook-mechanics PoC (issue 0003).
-- Toolchain still unconfigured for a real stack (issue 0001) — blocks checks.py having teeth.
+- Toolchain still unconfigured for the app stack (issue 0001), but checks.py now has
+  one real gate: harness hook tests (tests/, stdlib unittest).
 
 ## Next
 
@@ -19,6 +20,11 @@ updated: 2026-07-04
 
 ## Recently done
 
+- 2026-07-05 — Stop gate shipped (hooks/stop_gate.py): ending a turn after code edits
+  requires a passing full checks.py run (rule 4, now deterministic). post_edit logs edits,
+  checks.py records outcomes, bash audit enriched with session/cwd. /go dispatcher skill
+  added as single entry point. 15 hook tests enabled as checks.py's first real gate.
+  Repo now under git (baseline + feature commits).
 - 2026-07-04 — pre_tool_guard.py now escalates destructive cloud-CLI commands (terraform
   destroy/auto-approve apply, aws/gcloud/az deletes, kubectl delete on stateful resources,
   helm uninstall, docker prune -a); fixture-tested.

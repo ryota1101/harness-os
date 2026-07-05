@@ -15,6 +15,7 @@
     { "name": "tsc", "command": ["npx", "--no-install", "tsc", "--noEmit"], "enabled": false }
   ],
   "test": [
+    { "name": "harness-tests", "command": ["python3", "-m", "unittest", "discover", "-s", "tests", "-t", ".", "-q"], "enabled": true },
     { "name": "pytest", "command": ["python3", "-m", "pytest", "-q"], "enabled": false },
     { "name": "vitest", "command": ["npx", "--no-install", "vitest", "run"], "enabled": false }
   ],
