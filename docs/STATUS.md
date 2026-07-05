@@ -20,12 +20,19 @@ updated: 2026-07-05
 
 ## Recently done
 
+- 2026-07-05 — Audit follow-ups 0005-0008 all closed, one commit each: JSONL logs
+  rotate at 5 MB and stop_gate scans bounded files, with last-checks.json documented
+  global-by-design (0005); issue.py lint catches dangling/circular/duplicate deps and
+  ready/brief warn on stderr (0006); codemap freshness is a content digest — mtime
+  lies on checkout — and CI now hard-gates it (0007); MCP servers pre-approved in
+  checked-in settings.json, v2.1.196 trust caveat in README (0008). Filed 0009:
+  guard false-positives on dangerous strings in inert text (hit it live while
+  committing). Test suite 26 -> 44.
 - 2026-07-05 — Guard-bypass audit verified by probe, then fixed: bash spellings of
   protected writes/reads (>>, tee, sed -i, dd of=, cat/source on secrets) now denied;
-  force-push (-f / flag-after-branch), rm -rf ${HOME}/"$HOME"//*, checkout -- . variants
+  force-push (-f / flag-after-branch), rm -rf home/root variants, checkout -- .
   caught; notify.py AppleScript escaping; µs timestamps close the stop-gate same-second
-  gap. 26 hook tests. Deferred with issues: log rotation (0005), issue lint (0006),
-  codemap hashing (0007), MCP onboarding (0008).
+  gap.
 - 2026-07-05 — Stop gate shipped (hooks/stop_gate.py): ending a turn after code edits
   requires a passing full checks.py run (rule 4, now deterministic). post_edit logs edits,
   checks.py records outcomes, bash audit enriched with session/cwd. /go dispatcher skill

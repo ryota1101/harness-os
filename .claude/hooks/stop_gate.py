@@ -41,25 +41,34 @@ def is_exempt(rel_path: str) -> bool:
 
 
 def last_code_edit(session_id: str) -> dict | None:
-    path = os.path.join(project_dir(), ".claude", "logs", "edits.jsonl")
+    logs = os.path.join(project_dir(), ".claude", "logs")
     last = None
-    try:
-        with open(path, encoding="utf-8") as f:
-            for line in f:
-                try:
-                    rec = json.loads(line)
-                except ValueError:
-                    continue
-                if rec.get("session") != session_id or is_exempt(rec.get("file", "")):
-                    continue
-                if last is None or rec.get("ts", "") > last.get("ts", ""):
-                    last = rec
-    except OSError:
-        return None
+    # The rotated generation is included so an edit logged just before rotation
+    # still demands evidence. Rotation (see _lib.append_jsonl) caps both files,
+    # so this scan is bounded regardless of project age.
+    for name in ("edits.jsonl.1", "edits.jsonl"):
+        try:
+            with open(os.path.join(logs, name), encoding="utf-8") as f:
+                for line in f:
+                    try:
+                        rec = json.loads(line)
+                    except ValueError:
+                        continue
+                    if rec.get("session") != session_id or is_exempt(rec.get("file", "")):
+                        continue
+                    if last is None or rec.get("ts", "") > last.get("ts", ""):
+                        last = rec
+        except OSError:
+            continue
     return last
 
 
 def checks_state() -> dict | None:
+    # Deliberately global, not session-scoped: checks.py verifies the WORKING
+    # TREE, which contains every session's edits — a passing full run after this
+    # session's last edit is valid evidence no matter which session ran it. The
+    # session filter above only decides whether this session owes evidence at
+    # all. (Rationale recorded in issue 0005.)
     path = os.path.join(project_dir(), ".claude", "logs", "last-checks.json")
     try:
         with open(path, encoding="utf-8") as f:

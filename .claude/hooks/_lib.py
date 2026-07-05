@@ -17,18 +17,36 @@ def project_dir() -> str:
     return os.environ.get("CLAUDE_PROJECT_DIR") or os.getcwd()
 
 
+def log_cap_bytes() -> int:
+    """Rotation threshold for JSONL logs; env override exists for tests/tuning."""
+    try:
+        return max(1, int(os.environ.get("CLAUDE_LOG_MAX_BYTES", "")))
+    except ValueError:
+        return 5_000_000
+
+
 def append_jsonl(filename: str, **fields) -> None:
-    """Append a timestamped record to .claude/logs/<filename>. Never raises."""
+    """Append a timestamped record to .claude/logs/<filename>. Never raises.
+
+    Logs rotate at log_cap_bytes() to <filename>.1 (one generation kept), so no
+    log grows without bound and consumers like stop_gate scan bounded files.
+    """
     try:
         d = os.path.join(project_dir(), ".claude", "logs")
         os.makedirs(d, exist_ok=True)
+        path = os.path.join(d, filename)
+        try:
+            if os.path.getsize(path) >= log_cap_bytes():
+                os.replace(path, path + ".1")
+        except OSError:
+            pass  # no file yet, or rotation lost a race — appending still works
         rec = {
             # Microseconds: the stop gate orders edits vs. checks runs by string
             # comparison; second precision made same-second events ambiguous.
             "ts": datetime.datetime.now().isoformat(timespec="microseconds"),
             **fields,
         }
-        with open(os.path.join(d, filename), "a", encoding="utf-8") as f:
+        with open(path, "a", encoding="utf-8") as f:
             f.write(json.dumps(rec, ensure_ascii=False) + "\n")
     except Exception:
         pass

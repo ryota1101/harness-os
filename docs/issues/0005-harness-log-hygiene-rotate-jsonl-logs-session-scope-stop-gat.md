@@ -1,14 +1,14 @@
 ---
 id: 0005
 title: Harness log hygiene: rotate JSONL logs, session-scope stop-gate state
-status: open
+status: done
 priority: P3
 labels: [harness]
 depends: []
 spec: 
 assignee:
 created: 2026-07-05
-closed:
+closed: 2026-07-05
 ---
 
 ## Goal
@@ -38,4 +38,18 @@ Found in the 2026-07-05 harness audit. Two related hygiene problems:
 
 ## Notes
 
-(Append progress notes, decisions, and dead ends here while working. Newest last.)
+- 2026-07-05 — Implemented rotation: append_jsonl rotates any log reaching
+  log_cap_bytes() (default 5 MB, CLAUDE_LOG_MAX_BYTES override) to <name>.1,
+  one generation kept. stop_gate reads current + rotated edits log — bounded
+  two-file scan regardless of project age, and an edit rotated away mid-session
+  still demands evidence.
+- 2026-07-05 — Decision on last-checks.json: stays GLOBAL, by design rather than
+  by accident. checks.py verifies the working tree, which contains every
+  session's edits — a passing full run after this session's last edit is valid
+  evidence regardless of which session executed it. Session-scoping would
+  reject genuinely valid evidence and require plumbing a session id into a
+  plain bash command. The session filter on edits.jsonl already handles the
+  only session-specific question ("does this session owe evidence?").
+  Rationale also in a comment at stop_gate.checks_state.
+  Evidence: 3 new tests (rotation before append, no premature rotation,
+  block on rotated-away edit); checks.py 44/44 pass.
