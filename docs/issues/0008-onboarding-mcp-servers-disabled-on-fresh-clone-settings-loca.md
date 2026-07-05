@@ -1,14 +1,14 @@
 ---
 id: 0008
 title: Onboarding: MCP servers disabled on fresh clone (settings.local.json is gitignored)
-status: open
+status: done
 priority: P3
 labels: [harness, docs]
 depends: []
 spec: 
 assignee:
 created: 2026-07-05
-closed:
+closed: 2026-07-05
 ---
 
 ## Goal
@@ -31,4 +31,18 @@ one-time enablement step in README's setup section.
 
 ## Notes
 
-(Append progress notes, decisions, and dead ends here while working. Newest last.)
+- 2026-07-05 — Decision: checked-in. Added `enabledMcpjsonServers: [context7,
+  playwright]` to .claude/settings.json, emptied the duplicate in
+  settings.local.json, documented enablement in README "MCP" section.
+  Why checked-in over documented-local: solo repo, both servers are part of the
+  harness design (README explains why each earns its place), and a declarative
+  reviewable line beats a per-machine interactive step.
+  Spec caveat verified against https://code.claude.com/docs/en/settings (via
+  claude-code-guide + WebFetch): since v2.1.196 the key is honored from
+  checked-in settings only after the folder is trusted; in an untrusted folder
+  only user/local settings count (anti-supply-chain boundary). Fallback in the
+  worst case is the interactive .mcp.json approval prompt, so the checked-in
+  entry is at worst harmless — README documents that path too.
+  Rejected: a bootstrap script writing settings.local.json — it would mechanize
+  clicking through a consent gate and add machinery where one declarative line
+  suffices.

@@ -253,6 +253,12 @@ MCP earns its place only where no good CLI exists.
 Add or remove servers by editing `.mcp.json`. Never commit secrets — use `${ENV_VAR}`
 expansion in the config and set the variable in your shell environment.
 
+Enablement: `.claude/settings.json` pre-approves both servers via `enabledMcpjsonServers`.
+Claude Code honors that key from a checked-in file only after you trust the folder (the
+standard first-open dialog; security boundary added in v2.1.196 so a cloned repo cannot
+auto-approve servers). If your version still prompts "use MCP servers from .mcp.json?",
+accept — that records the approval in your gitignored `.claude/settings.local.json`.
+
 ## CI
 
 `.github/workflows/ci.yml` runs `python3 scripts/checks.py` plus `scripts/codemap.py --check`.
