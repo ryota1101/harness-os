@@ -5,6 +5,7 @@ with CLAUDE_PROJECT_DIR pointed at a throwaway directory, stdin fed the same
 JSON payload shape the real event delivers, and assertions on exit code and
 stdout/stderr. The contract is tested, not the internals.
 """
+
 import json
 import os
 import subprocess
@@ -16,12 +17,16 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 HOOKS = os.path.join(ROOT, ".claude", "hooks")
 
 
-def run_hook(script: str, payload: dict, project_dir: str,
-             extra_env: dict | None = None) -> subprocess.CompletedProcess:
+def run_hook(
+    script: str, payload: dict, project_dir: str, extra_env: dict | None = None
+) -> subprocess.CompletedProcess:
     env = {**os.environ, "CLAUDE_PROJECT_DIR": project_dir, **(extra_env or {})}
     return subprocess.run(
         [sys.executable, os.path.join(HOOKS, script)],
-        input=json.dumps(payload), capture_output=True, text=True, env=env,
+        input=json.dumps(payload),
+        capture_output=True,
+        text=True,
+        env=env,
         timeout=30,
     )
 
@@ -38,20 +43,32 @@ class TmpProjectTest(unittest.TestCase):
 
 
 class StopGateTest(TmpProjectTest):
-    def add_edit(self, file: str, ts: str = "2026-07-05T10:00:00",
-                 session: str | None = None, log: str = "edits.jsonl"):
+    def add_edit(
+        self,
+        file: str,
+        ts: str = "2026-07-05T10:00:00",
+        session: str | None = None,
+        log: str = "edits.jsonl",
+    ):
         rec = {"ts": ts, "session": session or self.SESSION, "file": file}
         with open(os.path.join(self.logs, log), "a", encoding="utf-8") as f:
             f.write(json.dumps(rec) + "\n")
 
-    def set_checks(self, ok: bool = True, ts: str = "2026-07-05T11:00:00", only: str | None = None):
+    def set_checks(
+        self, ok: bool = True, ts: str = "2026-07-05T11:00:00", only: str | None = None
+    ):
         state = {"ts": ts, "ok": ok, "ran": 1, "only": only}
-        with open(os.path.join(self.logs, "last-checks.json"), "w", encoding="utf-8") as f:
+        with open(
+            os.path.join(self.logs, "last-checks.json"), "w", encoding="utf-8"
+        ) as f:
             json.dump(state, f)
 
     def stop(self, active: bool = False) -> subprocess.CompletedProcess:
-        payload = {"session_id": self.SESSION, "hook_event_name": "Stop",
-                   "stop_hook_active": active}
+        payload = {
+            "session_id": self.SESSION,
+            "hook_event_name": "Stop",
+            "stop_hook_active": active,
+        }
         return run_hook("stop_gate.py", payload, self.dir)
 
     def assert_blocked(self, res):
@@ -92,8 +109,13 @@ class StopGateTest(TmpProjectTest):
         self.assert_blocked(self.stop())
 
     def test_allows_doc_and_meta_edits(self):
-        for f in ("README.md", "docs/STATUS.md", "docs/issues/0001-x.md",
-                  ".claude/handoff/latest.md", ".gitignore"):
+        for f in (
+            "README.md",
+            "docs/STATUS.md",
+            "docs/issues/0001-x.md",
+            ".claude/handoff/latest.md",
+            ".gitignore",
+        ):
             self.add_edit(f)
         self.assert_allowed(self.stop())
 
@@ -128,8 +150,12 @@ class BashGuardTest(TmpProjectTest):
     """Helpers shared by the bash-guard test classes; defines no tests itself."""
 
     def bash(self, command: str) -> subprocess.CompletedProcess:
-        payload = {"tool_name": "Bash", "tool_input": {"command": command},
-                   "session_id": self.SESSION, "cwd": self.dir}
+        payload = {
+            "tool_name": "Bash",
+            "tool_input": {"command": command},
+            "session_id": self.SESSION,
+            "cwd": self.dir,
+        }
         return run_hook("pre_tool_guard.py", payload, self.dir)
 
     def assert_denied(self, command: str):
@@ -141,8 +167,11 @@ class BashGuardTest(TmpProjectTest):
         res = self.bash(command)
         self.assertEqual(res.returncode, 0, f"{command!r}: {res.stderr}")
         out = json.loads(res.stdout)
-        self.assertEqual(out["hookSpecificOutput"]["permissionDecision"], "ask",
-                         f"{command!r} should escalate")
+        self.assertEqual(
+            out["hookSpecificOutput"]["permissionDecision"],
+            "ask",
+            f"{command!r} should escalate",
+        )
 
     def assert_allowed(self, command: str):
         res = self.bash(command)
@@ -157,17 +186,30 @@ class PreToolGuardBashTest(BashGuardTest):
         self.assertIn("BLOCKED", res.stderr)
 
     def test_denies_root_and_home_delete_variants(self):
-        for cmd in ("rm -rf /*", "rm -rf ${HOME}", 'rm -rf "$HOME"',
-                    "rm -rf ~", "rm -fr $HOME/", "rm -rf --no-preserve-root /"):
+        for cmd in (
+            "rm -rf /*",
+            "rm -rf ${HOME}",
+            'rm -rf "$HOME"',
+            "rm -rf ~",
+            "rm -fr $HOME/",
+            "rm -rf --no-preserve-root /",
+        ):
             self.assert_denied(cmd)
 
     def test_allows_ordinary_recursive_delete(self):
-        for cmd in ("rm -rf node_modules", "rm -rf ./build", "rm -rf $HOME/tmp/scratch"):
+        for cmd in (
+            "rm -rf node_modules",
+            "rm -rf ./build",
+            "rm -rf $HOME/tmp/scratch",
+        ):
             self.assert_allowed(cmd)
 
     def test_denies_force_push_to_main_variants(self):
-        for cmd in ("git push --force origin main", "git push -f origin main",
-                    "git push origin main --force"):
+        for cmd in (
+            "git push --force origin main",
+            "git push -f origin main",
+            "git push origin main --force",
+        ):
             self.assert_denied(cmd)
 
     def test_force_push_handling_off_main(self):
@@ -184,8 +226,7 @@ class PreToolGuardBashTest(BashGuardTest):
         res = self.bash("terraform destroy")
         self.assertEqual(res.returncode, 0)
         out = json.loads(res.stdout)
-        self.assertEqual(
-            out["hookSpecificOutput"]["permissionDecision"], "ask")
+        self.assertEqual(out["hookSpecificOutput"]["permissionDecision"], "ask")
 
     def test_allows_ordinary_command(self):
         res = self.bash("ls -la")
@@ -213,8 +254,12 @@ class PreToolGuardBashWriteTest(BashGuardTest):
         return path
 
     def test_denies_redirect_to_protected_files(self):
-        for cmd in ("echo FOO=1 >> .env", "cat > .env",
-                    "echo x > deploy.pem", "echo hook > .git/hooks/pre-commit"):
+        for cmd in (
+            "echo FOO=1 >> .env",
+            "cat > .env",
+            "echo x > deploy.pem",
+            "echo hook > .git/hooks/pre-commit",
+        ):
             self.assert_denied(cmd)
 
     def test_denies_tee_and_dd_to_protected_files(self):
@@ -223,19 +268,30 @@ class PreToolGuardBashWriteTest(BashGuardTest):
 
     def test_denies_shell_writes_to_finalized_adr(self):
         adr = self.make_final_adr()
-        self.assert_denied(f"echo pwned >> {adr}")                    # absolute
-        self.assert_denied("echo pwned >> docs/adr/0001-test-decision.md")  # cwd-relative
+        self.assert_denied(f"echo pwned >> {adr}")  # absolute
+        self.assert_denied(
+            "echo pwned >> docs/adr/0001-test-decision.md"
+        )  # cwd-relative
         self.assert_denied(f"sed -i '' 's/accepted/rejected/' {adr}")
 
     def test_denies_reading_secrets(self):
-        for cmd in ("cat .env", "head -n 3 secrets/token.txt", "source .env",
-                    "base64 deploy.pem"):
+        for cmd in (
+            "cat .env",
+            "head -n 3 secrets/token.txt",
+            "source .env",
+            "base64 deploy.pem",
+        ):
             self.assert_denied(cmd)
 
     def test_allows_ordinary_writes_and_reads(self):
-        for cmd in ("echo hi > /tmp/out.txt", "cat .env.example",
-                    "echo note >> docs/STATUS.md", "sed -i '' 's/a/b/' README.md",
-                    "tail -f app.log", "python3 scripts/checks.py > /tmp/checks.log"):
+        for cmd in (
+            "echo hi > /tmp/out.txt",
+            "cat .env.example",
+            "echo note >> docs/STATUS.md",
+            "sed -i '' 's/a/b/' README.md",
+            "tail -f app.log",
+            "python3 scripts/checks.py > /tmp/checks.log",
+        ):
             self.assert_allowed(cmd)
 
 
@@ -245,10 +301,18 @@ class LogRotationTest(TmpProjectTest):
         old_content = '{"ts": "old"}\n' * 200  # ~2.8 KB, over the 1 KB test cap
         with open(audit, "w", encoding="utf-8") as f:
             f.write(old_content)
-        payload = {"tool_name": "Bash", "tool_input": {"command": "ls"},
-                   "session_id": self.SESSION, "cwd": self.dir}
-        res = run_hook("pre_tool_guard.py", payload, self.dir,
-                       extra_env={"CLAUDE_LOG_MAX_BYTES": "1000"})
+        payload = {
+            "tool_name": "Bash",
+            "tool_input": {"command": "ls"},
+            "session_id": self.SESSION,
+            "cwd": self.dir,
+        }
+        res = run_hook(
+            "pre_tool_guard.py",
+            payload,
+            self.dir,
+            extra_env={"CLAUDE_LOG_MAX_BYTES": "1000"},
+        )
         self.assertEqual(res.returncode, 0, res.stderr)
         with open(audit + ".1", encoding="utf-8") as f:
             self.assertEqual(f.read(), old_content)
@@ -258,8 +322,12 @@ class LogRotationTest(TmpProjectTest):
         self.assertEqual(json.loads(lines[0])["command"], "ls")
 
     def test_small_log_does_not_rotate(self):
-        payload = {"tool_name": "Bash", "tool_input": {"command": "ls"},
-                   "session_id": self.SESSION, "cwd": self.dir}
+        payload = {
+            "tool_name": "Bash",
+            "tool_input": {"command": "ls"},
+            "session_id": self.SESSION,
+            "cwd": self.dir,
+        }
         run_hook("pre_tool_guard.py", payload, self.dir)
         audit = os.path.join(self.logs, "bash-audit.jsonl")
         self.assertTrue(os.path.exists(audit))
@@ -268,9 +336,11 @@ class LogRotationTest(TmpProjectTest):
 
 class PreToolGuardWriteTest(TmpProjectTest):
     def test_denies_env_write(self):
-        payload = {"tool_name": "Write",
-                   "tool_input": {"file_path": os.path.join(self.dir, ".env")},
-                   "session_id": self.SESSION}
+        payload = {
+            "tool_name": "Write",
+            "tool_input": {"file_path": os.path.join(self.dir, ".env")},
+            "session_id": self.SESSION,
+        }
         res = run_hook("pre_tool_guard.py", payload, self.dir)
         self.assertEqual(res.returncode, 2)
         self.assertIn("BLOCKED", res.stderr)

@@ -20,10 +20,14 @@ jobs:
         with:
           python-version: "3.12"
 
+      - name: Install gate tools
+        run: pip install ruff
+
+      # CHECKS_STRICT: locally a missing tool SKIPs (don't wall off work on a
+      # fresh machine); in CI a skip means the setup above is broken — fail.
+      # Codemap freshness runs INSIDE checks.py (toolchain lint group), so CI
+      # and the local /check + Stop gate share one definition of passing.
       - name: Run gates (same command as local)
         run: python3 scripts/checks.py
-
-      # Hard gate since the check became content-digest based (issue 0007):
-      # mtime comparison lied on fresh checkouts, a digest cannot.
-      - name: Check codemap freshness
-        run: python3 scripts/codemap.py --check
+        env:
+          CHECKS_STRICT: "1"

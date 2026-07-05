@@ -6,6 +6,7 @@ Run as a subprocess against a throwaway project via the CLAUDE_CODEMAP_ROOT
 test override (the fixture dir is not a git repo, exercising the os.walk
 fallback of tracked_files).
 """
+
 import os
 import subprocess
 import sys
@@ -30,8 +31,13 @@ class CodemapCheckTest(unittest.TestCase):
 
     def run_codemap(self, *args) -> subprocess.CompletedProcess:
         env = {**os.environ, "CLAUDE_CODEMAP_ROOT": self.dir}
-        return subprocess.run([sys.executable, CODEMAP_PY, *args],
-                              capture_output=True, text=True, env=env, timeout=30)
+        return subprocess.run(
+            [sys.executable, CODEMAP_PY, *args],
+            capture_output=True,
+            text=True,
+            env=env,
+            timeout=30,
+        )
 
     def generate(self):
         res = self.run_codemap()
@@ -53,8 +59,9 @@ class CodemapCheckTest(unittest.TestCase):
         future = time.time() + 3600
         os.utime(self.app, (future, future))
         res = self.run_codemap("--check")
-        self.assertEqual(res.returncode, 0,
-                         "mtime change without content change must stay fresh")
+        self.assertEqual(
+            res.returncode, 0, "mtime change without content change must stay fresh"
+        )
 
     def test_content_change_stales_even_with_old_mtime(self):
         self.generate()
@@ -78,8 +85,9 @@ class CodemapCheckTest(unittest.TestCase):
         with open(os.path.join(self.dir, "NOTES.md"), "w", encoding="utf-8") as f:
             f.write("# notes\n")
         res = self.run_codemap("--check")
-        self.assertEqual(res.returncode, 0,
-                         "non-code files are outside the digest scope")
+        self.assertEqual(
+            res.returncode, 0, "non-code files are outside the digest scope"
+        )
 
     def test_regenerate_restores_fresh(self):
         self.generate()

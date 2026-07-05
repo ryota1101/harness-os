@@ -7,6 +7,7 @@ glob, and runs the formatter. Never blocks: formatting failures are logged to
 .claude/logs/hooks.jsonl and silently ignored — "never send an LLM to do a
 linter's job", but also never let a broken formatter stall the agent.
 """
+
 import fnmatch
 import json
 import os
@@ -62,11 +63,19 @@ def main() -> None:
             continue
         try:
             result = subprocess.run(
-                argv, cwd=root, capture_output=True, text=True, timeout=60,
+                argv,
+                cwd=root,
+                capture_output=True,
+                text=True,
+                timeout=60,
             )
-            log("post_edit_format", file=rel, formatter=argv[0],
+            log(
+                "post_edit_format",
+                file=rel,
+                formatter=argv[0],
                 returncode=result.returncode,
-                stderr=result.stderr[-500:] if result.returncode else "")
+                stderr=result.stderr[-500:] if result.returncode else "",
+            )
         except subprocess.TimeoutExpired:
             log("post_edit_format_timeout", file=rel, formatter=argv[0])
         break  # first matching enabled formatter wins

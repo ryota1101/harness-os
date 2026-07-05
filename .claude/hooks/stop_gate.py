@@ -18,6 +18,7 @@ Partial runs (--only GROUP) are not evidence; the gate wants the full command.
 Loop guard: when stop_hook_active is true the gate always allows — it nudges at
 most once per stop and can never ping-pong the agent. Fails open like every hook.
 """
+
 import json
 import os
 import re
@@ -54,7 +55,9 @@ def last_code_edit(session_id: str) -> dict | None:
                         rec = json.loads(line)
                     except ValueError:
                         continue
-                    if rec.get("session") != session_id or is_exempt(rec.get("file", "")):
+                    if rec.get("session") != session_id or is_exempt(
+                        rec.get("file", "")
+                    ):
                         continue
                     if last is None or rec.get("ts", "") > last.get("ts", ""):
                         last = rec
@@ -87,23 +90,36 @@ def main() -> None:
         sys.exit(0)
 
     state = checks_state()
-    if (state and state.get("ok") and not state.get("only")
-            and state.get("ts", "") >= edit.get("ts", "")):
+    if (
+        state
+        and state.get("ok")
+        and not state.get("only")
+        and state.get("ts", "") >= edit.get("ts", "")
+    ):
         sys.exit(0)
 
-    log("stop_gate_block", last_edit=edit.get("file"), edit_ts=edit.get("ts"),
-        checks_ts=(state or {}).get("ts"), checks_ok=(state or {}).get("ok"),
-        checks_only=(state or {}).get("only"))
-    print(json.dumps({
-        "decision": "block",
-        "reason": (
-            "Harness stop gate (CLAUDE.md rule 4): code was edited this session "
-            f"(last: {edit.get('file')}) but a full `python3 scripts/checks.py` "
-            "run has not passed since that edit. Run it, fix any failures, and "
-            "show the output. If the work is genuinely unfinished, say so and "
-            "write a handoff (/handoff write) instead of stopping silently."
-        ),
-    }))
+    log(
+        "stop_gate_block",
+        last_edit=edit.get("file"),
+        edit_ts=edit.get("ts"),
+        checks_ts=(state or {}).get("ts"),
+        checks_ok=(state or {}).get("ok"),
+        checks_only=(state or {}).get("only"),
+    )
+    print(
+        json.dumps(
+            {
+                "decision": "block",
+                "reason": (
+                    "Harness stop gate (CLAUDE.md rule 4): code was edited this session "
+                    f"(last: {edit.get('file')}) but a full `python3 scripts/checks.py` "
+                    "run has not passed since that edit. Run it, fix any failures, and "
+                    "show the output. If the work is genuinely unfinished, say so and "
+                    "write a handoff (/handoff write) instead of stopping silently."
+                ),
+            }
+        )
+    )
     sys.exit(0)
 
 

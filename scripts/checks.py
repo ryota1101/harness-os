@@ -8,7 +8,12 @@ Exit code is non-zero if any enabled gate fails.
 Usage:
   python3 scripts/checks.py                 # run all enabled gates
   python3 scripts/checks.py --only test     # run one group
+
+CHECKS_STRICT=1 turns SKIPPED (enabled gate, tool not installed) into FAIL.
+CI sets it: an enabled gate that silently never runs is a green lie there,
+while locally a missing optional tool should not wall off the work.
 """
+
 import argparse
 import datetime
 import json
@@ -17,9 +22,13 @@ import shutil
 import subprocess
 import sys
 
-ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+# Env override exists for the test suite (point at a fixture dir), not for use.
+ROOT = os.environ.get("CLAUDE_CHECKS_ROOT") or os.path.dirname(
+    os.path.dirname(os.path.abspath(__file__))
+)
 TOOLCHAIN = os.path.join(ROOT, ".claude", "toolchain.json")
 GROUPS = ["lint", "typecheck", "test", "build"]
+STRICT = os.environ.get("CHECKS_STRICT") == "1"
 
 
 def load_toolchain() -> dict:
@@ -32,25 +41,29 @@ def load_toolchain() -> dict:
         sys.exit(f"error: {TOOLCHAIN} is not valid JSON: {exc}")
 
 
-def run_entry(group: str, entry: dict) -> bool:
+def run_entry(group: str, entry: dict) -> str:
+    """Run one gate; returns 'pass', 'fail', or 'skip' (tool not installed)."""
     name = entry.get("name") or " ".join(entry.get("command", [])[:1])
     argv = entry.get("command", [])
     if not argv:
-        return True
+        return "pass"
     if shutil.which(argv[0]) is None:
-        print(f"  ~ {group}:{name}: SKIPPED (command '{argv[0]}' not installed)")
-        return True
+        verdict = "FAIL (CHECKS_STRICT=1)" if STRICT else "SKIPPED"
+        print(f"  ~ {group}:{name}: {verdict} (command '{argv[0]}' not installed)")
+        return "fail" if STRICT else "skip"
     print(f"  > {group}:{name}: {' '.join(argv)}")
     result = subprocess.run(argv, cwd=ROOT)
     status = "PASS" if result.returncode == 0 else f"FAIL (exit {result.returncode})"
     print(f"  = {group}:{name}: {status}")
-    return result.returncode == 0
+    return "pass" if result.returncode == 0 else "fail"
 
 
-def write_state(ok: bool, ran: int, only: str | None) -> None:
+def write_state(ok: bool, ran: int, skipped: int, only: str | None) -> None:
     """Record the outcome for the Stop gate (.claude/hooks/stop_gate.py).
 
-    The gate treats only a passing FULL run (only=None) as evidence.
+    The gate treats only a passing FULL run (only=None) as evidence. skipped is
+    recorded for observability; locally a skip still passes (a missing optional
+    tool must not wall off work) — CI runs strict, so env gaps fail there.
     Best-effort: a state-write failure must never mask the gate results.
     """
     try:
@@ -58,8 +71,13 @@ def write_state(ok: bool, ran: int, only: str | None) -> None:
         os.makedirs(d, exist_ok=True)
         # Microseconds to match .claude/hooks/_lib.py: the stop gate compares
         # these timestamps as strings and must order same-second events.
-        state = {"ts": datetime.datetime.now().isoformat(timespec="microseconds"),
-                 "ok": ok, "ran": ran, "only": only}
+        state = {
+            "ts": datetime.datetime.now().isoformat(timespec="microseconds"),
+            "ok": ok,
+            "ran": ran,
+            "skipped": skipped,
+            "only": only,
+        }
         with open(os.path.join(d, "last-checks.json"), "w", encoding="utf-8") as f:
             json.dump(state, f)
     except OSError:
@@ -74,7 +92,7 @@ def main() -> None:
     toolchain = load_toolchain()
     groups = [args.only] if args.only else GROUPS
 
-    ran, failed = 0, []
+    ran, skipped, failed = 0, 0, []
     for group in groups:
         entries = [e for e in toolchain.get(group, []) if e.get("enabled")]
         if not entries:
@@ -82,21 +100,27 @@ def main() -> None:
         print(f"[{group}]")
         for entry in entries:
             ran += 1
-            if not run_entry(group, entry):
+            outcome = run_entry(group, entry)
+            if outcome == "skip":
+                skipped += 1
+            elif outcome == "fail":
                 failed.append(f"{group}:{entry.get('name', '?')}")
 
     print()
     if ran == 0:
-        print("checks: nothing enabled yet in .claude/toolchain.json — flip 'enabled' "
-              "to true for your stack (see issue 0001). Passing vacuously.")
-        write_state(True, 0, args.only)
+        print(
+            "checks: nothing enabled yet in .claude/toolchain.json — flip 'enabled' "
+            "to true for your stack (see issue 0001). Passing vacuously."
+        )
+        write_state(True, 0, 0, args.only)
         return
     if failed:
         print(f"checks: {len(failed)}/{ran} gate(s) FAILED: {', '.join(failed)}")
-        write_state(False, ran, args.only)
+        write_state(False, ran, skipped, args.only)
         sys.exit(1)
-    print(f"checks: all {ran} enabled gate(s) passed")
-    write_state(True, ran, args.only)
+    note = f" ({skipped} skipped — tool not installed)" if skipped else ""
+    print(f"checks: all {ran} enabled gate(s) passed{note}")
+    write_state(True, ran, skipped, args.only)
 
 
 if __name__ == "__main__":

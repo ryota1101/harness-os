@@ -7,6 +7,7 @@ Design rules for every hook in this directory:
   tunable with evidence (see README "Measuring the harness").
 - Stdlib only. No jq, no third-party packages.
 """
+
 import datetime
 import json
 import os

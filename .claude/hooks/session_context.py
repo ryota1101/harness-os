@@ -6,6 +6,7 @@ current status, issue queue, git state, and freshness warnings — pointers and
 summaries only (the agent reads full files on demand). Output is capped well
 under the 10k-char additionalContext limit to respect the context budget.
 """
+
 import json
 import os
 import subprocess
@@ -44,11 +45,18 @@ def codemap_freshness(root):
     if not os.path.isfile(script):
         return ""
     try:
-        res = subprocess.run([sys.executable, script, "--check"], cwd=root,
-                             capture_output=True, text=True, timeout=10)
+        res = subprocess.run(
+            [sys.executable, script, "--check"],
+            cwd=root,
+            capture_output=True,
+            text=True,
+            timeout=10,
+        )
         if res.returncode != 0:
-            return ("docs/codemap.json: STALE (source files changed since last "
-                    "generation — run /codemap).")
+            return (
+                "docs/codemap.json: STALE (source files changed since last "
+                "generation — run /codemap)."
+            )
     except Exception:
         pass
     return ""
@@ -67,7 +75,9 @@ def main() -> None:
     if os.path.isfile(issue_script):
         brief = run([sys.executable, issue_script, "brief"], root)
         if brief:
-            sections.append("## Issue queue (docs/issues/ — manage via scripts/issue.py)\n" + brief)
+            sections.append(
+                "## Issue queue (docs/issues/ — manage via scripts/issue.py)\n" + brief
+            )
 
     git_bits = []
     branch = run(["git", "branch", "--show-current"], root)
@@ -93,15 +103,24 @@ def main() -> None:
         "Decision history lives in docs/adr/. Workflow rules live in CLAUDE.md."
     )
 
-    context = "=== Harness session context (.claude/hooks/session_context.py) ===\n\n" + "\n\n".join(sections)
+    context = (
+        "=== Harness session context (.claude/hooks/session_context.py) ===\n\n"
+        + "\n\n".join(sections)
+    )
     context = context[:MAX_CHARS]
-    log("session_context_injected", source=payload.get("source", ""), chars=len(context))
-    print(json.dumps({
-        "hookSpecificOutput": {
-            "hookEventName": "SessionStart",
-            "additionalContext": context,
-        }
-    }))
+    log(
+        "session_context_injected", source=payload.get("source", ""), chars=len(context)
+    )
+    print(
+        json.dumps(
+            {
+                "hookSpecificOutput": {
+                    "hookEventName": "SessionStart",
+                    "additionalContext": context,
+                }
+            }
+        )
+    )
     sys.exit(0)
 
 

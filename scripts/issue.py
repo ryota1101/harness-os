@@ -17,6 +17,7 @@ Usage:
   python3 scripts/issue.py close 0001     # -> done (+ closed date)
   python3 scripts/issue.py lint           # dangling deps, cycles, duplicate ids
 """
+
 import argparse
 import datetime
 import os
@@ -46,7 +47,9 @@ def parse_frontmatter(text: str) -> dict:
         key, value = key.strip(), value.strip()
         if value.startswith("[") and value.endswith("]"):
             inner = value[1:-1].strip()
-            fm[key] = [v.strip() for v in inner.split(",") if v.strip()] if inner else []
+            fm[key] = (
+                [v.strip() for v in inner.split(",") if v.strip()] if inner else []
+            )
         else:
             fm[key] = value
     return fm
@@ -55,10 +58,7 @@ def parse_frontmatter(text: str) -> dict:
 def issue_files():
     if not os.path.isdir(ISSUES_DIR):
         return []
-    return sorted(
-        f for f in os.listdir(ISSUES_DIR)
-        if re.match(r"^\d{4}-.+\.md$", f)
-    )
+    return sorted(f for f in os.listdir(ISSUES_DIR) if re.match(r"^\d{4}-.+\.md$", f))
 
 
 def load_issues() -> list:
@@ -191,12 +191,14 @@ def unknown_dep_warnings(issues) -> list:
     for issue in issues:
         if issue.get("status") == "done":
             continue
-        unknown = [d for d in (x.zfill(4) for x in issue.get("depends", []))
-                   if d not in ids]
+        unknown = [
+            d for d in (x.zfill(4) for x in issue.get("depends", [])) if d not in ids
+        ]
         if unknown:
             warnings.append(
                 f"warning: issue {issue['id']} depends on unknown issue(s) "
-                f"{','.join(unknown)} and will never be ready — fix with issue.py lint")
+                f"{','.join(unknown)} and will never be ready — fix with issue.py lint"
+            )
     return warnings
 
 
@@ -215,7 +217,9 @@ def cmd_ready(_args) -> None:
 def cmd_brief(_args) -> None:
     issues = load_issues()
     if not issues:
-        print("No issues yet. Create the first with: python3 scripts/issue.py new \"<title>\"")
+        print(
+            'No issues yet. Create the first with: python3 scripts/issue.py new "<title>"'
+        )
         return
     for w in unknown_dep_warnings(issues):
         print(w, file=sys.stderr)
@@ -261,7 +265,7 @@ def lint_problems(issues) -> list:
                 if dep not in deps or state.get(dep) == "done":
                     continue
                 if state.get(dep) == "visiting":
-                    cycle = path[path.index(dep):] + [dep]
+                    cycle = path[path.index(dep) :] + [dep]
                     problems.append("dependency cycle: " + " -> ".join(cycle))
                     continue
                 state[dep] = "visiting"
@@ -315,7 +319,9 @@ def cmd_close(args) -> None:
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
     sub = parser.add_subparsers(dest="cmd", required=True)
 
     p_new = sub.add_parser("new", help="create an issue")
@@ -330,9 +336,13 @@ def main() -> None:
     p_list.add_argument("--status", choices=STATUSES)
     p_list.set_defaults(func=cmd_list)
 
-    sub.add_parser("ready", help="open issues with no open blockers").set_defaults(func=cmd_ready)
+    sub.add_parser("ready", help="open issues with no open blockers").set_defaults(
+        func=cmd_ready
+    )
     sub.add_parser("brief", help="one-screen summary").set_defaults(func=cmd_brief)
-    sub.add_parser("lint", help="dangling deps, cycles, duplicate ids").set_defaults(func=cmd_lint)
+    sub.add_parser("lint", help="dangling deps, cycles, duplicate ids").set_defaults(
+        func=cmd_lint
+    )
 
     p_show = sub.add_parser("show", help="print an issue")
     p_show.add_argument("id")

@@ -4,6 +4,7 @@ Same style as test_hooks.py: the CLI runs as a subprocess against a throwaway
 issues directory (via the CLAUDE_ISSUES_DIR test override), and the contract —
 exit codes, stdout, stderr — is asserted, not the internals.
 """
+
 import os
 import subprocess
 import sys
@@ -20,19 +21,31 @@ class IssueCliTest(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.dir = tmp.name
 
-    def add_issue(self, issue_id: str, status: str = "open", depends: str = "",
-                  fname: str | None = None):
+    def add_issue(
+        self,
+        issue_id: str,
+        status: str = "open",
+        depends: str = "",
+        fname: str | None = None,
+    ):
         fname = fname or f"{issue_id}-test-issue.md"
-        body = (f"---\nid: {issue_id}\ntitle: Test {issue_id}\nstatus: {status}\n"
-                f"priority: P2\nlabels: []\ndepends: [{depends}]\nspec: \n"
-                f"assignee:\ncreated: 2026-07-05\nclosed:\n---\n\n## Goal\n")
+        body = (
+            f"---\nid: {issue_id}\ntitle: Test {issue_id}\nstatus: {status}\n"
+            f"priority: P2\nlabels: []\ndepends: [{depends}]\nspec: \n"
+            f"assignee:\ncreated: 2026-07-05\nclosed:\n---\n\n## Goal\n"
+        )
         with open(os.path.join(self.dir, fname), "w", encoding="utf-8") as f:
             f.write(body)
 
     def run_cli(self, *args) -> subprocess.CompletedProcess:
         env = {**os.environ, "CLAUDE_ISSUES_DIR": self.dir}
-        return subprocess.run([sys.executable, ISSUE_PY, *args],
-                              capture_output=True, text=True, env=env, timeout=30)
+        return subprocess.run(
+            [sys.executable, ISSUE_PY, *args],
+            capture_output=True,
+            text=True,
+            env=env,
+            timeout=30,
+        )
 
     def test_lint_ok_on_clean_tracker(self):
         self.add_issue("0001", status="done")

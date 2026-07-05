@@ -4,6 +4,7 @@
 Compaction summarizes the conversation; subtle-but-critical operating rules are
 exactly what summaries drop. This is a short, byte-stable string (cache-friendly).
 """
+
 import json
 import os
 import sys
@@ -23,12 +24,16 @@ INVARIANTS = """\
 
 def main() -> None:
     log("compact_context_injected", chars=len(INVARIANTS))
-    print(json.dumps({
-        "hookSpecificOutput": {
-            "hookEventName": "SessionStart",
-            "additionalContext": INVARIANTS,
-        }
-    }))
+    print(
+        json.dumps(
+            {
+                "hookSpecificOutput": {
+                    "hookEventName": "SessionStart",
+                    "additionalContext": INVARIANTS,
+                }
+            }
+        )
+    )
     sys.exit(0)
 
 
