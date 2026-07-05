@@ -23,7 +23,9 @@ def append_jsonl(filename: str, **fields) -> None:
         d = os.path.join(project_dir(), ".claude", "logs")
         os.makedirs(d, exist_ok=True)
         rec = {
-            "ts": datetime.datetime.now().isoformat(timespec="seconds"),
+            # Microseconds: the stop gate orders edits vs. checks runs by string
+            # comparison; second precision made same-second events ambiguous.
+            "ts": datetime.datetime.now().isoformat(timespec="microseconds"),
             **fields,
         }
         with open(os.path.join(d, filename), "a", encoding="utf-8") as f:

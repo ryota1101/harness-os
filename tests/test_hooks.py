@@ -103,21 +103,75 @@ class StopGateTest(TmpProjectTest):
         self.add_edit("scripts/foo.py")
         self.assert_allowed(self.stop(active=True))
 
+    def test_orders_events_within_the_same_second(self):
+        # Timestamps carry microseconds so an edit right after a checks run in
+        # the same wall-clock second still blocks (and vice versa).
+        self.set_checks(ok=True, ts="2026-07-05T10:00:00.100000")
+        self.add_edit("scripts/foo.py", ts="2026-07-05T10:00:00.500000")
+        self.assert_blocked(self.stop())
+        self.set_checks(ok=True, ts="2026-07-05T10:00:00.900000")
+        self.assert_allowed(self.stop())
+
     def test_ignores_other_sessions(self):
         self.add_edit("scripts/foo.py", session="someone-else")
         self.assert_allowed(self.stop())
 
 
-class PreToolGuardBashTest(TmpProjectTest):
+class BashGuardTest(TmpProjectTest):
+    """Helpers shared by the bash-guard test classes; defines no tests itself."""
+
     def bash(self, command: str) -> subprocess.CompletedProcess:
         payload = {"tool_name": "Bash", "tool_input": {"command": command},
                    "session_id": self.SESSION, "cwd": self.dir}
         return run_hook("pre_tool_guard.py", payload, self.dir)
 
+    def assert_denied(self, command: str):
+        res = self.bash(command)
+        self.assertEqual(res.returncode, 2, f"{command!r}: {res.stdout}{res.stderr}")
+        self.assertIn("BLOCKED", res.stderr)
+
+    def assert_asked(self, command: str):
+        res = self.bash(command)
+        self.assertEqual(res.returncode, 0, f"{command!r}: {res.stderr}")
+        out = json.loads(res.stdout)
+        self.assertEqual(out["hookSpecificOutput"]["permissionDecision"], "ask",
+                         f"{command!r} should escalate")
+
+    def assert_allowed(self, command: str):
+        res = self.bash(command)
+        self.assertEqual(res.returncode, 0, f"{command!r}: {res.stderr}")
+        self.assertEqual(res.stdout.strip(), "", f"{command!r} should be silent")
+
+
+class PreToolGuardBashTest(BashGuardTest):
     def test_denies_recursive_root_delete(self):
         res = self.bash("rm -rf /")
         self.assertEqual(res.returncode, 2)
         self.assertIn("BLOCKED", res.stderr)
+
+    def test_denies_root_and_home_delete_variants(self):
+        for cmd in ("rm -rf /*", "rm -rf ${HOME}", 'rm -rf "$HOME"',
+                    "rm -rf ~", "rm -fr $HOME/", "rm -rf --no-preserve-root /"):
+            self.assert_denied(cmd)
+
+    def test_allows_ordinary_recursive_delete(self):
+        for cmd in ("rm -rf node_modules", "rm -rf ./build", "rm -rf $HOME/tmp/scratch"):
+            self.assert_allowed(cmd)
+
+    def test_denies_force_push_to_main_variants(self):
+        for cmd in ("git push --force origin main", "git push -f origin main",
+                    "git push origin main --force"):
+            self.assert_denied(cmd)
+
+    def test_force_push_handling_off_main(self):
+        self.assert_asked("git push -f origin feature")
+        self.assert_allowed("git push --force-with-lease origin main")
+
+    def test_asks_checkout_dot_variants(self):
+        for cmd in ("git checkout .", "git checkout -- .", "git restore ."):
+            self.assert_asked(cmd)
+        self.assert_allowed("git checkout main")
+        self.assert_allowed("git checkout -b feature")
 
     def test_escalates_terraform_destroy(self):
         res = self.bash("terraform destroy")
@@ -138,6 +192,44 @@ class PreToolGuardBashTest(TmpProjectTest):
         self.assertEqual(rec["session"], self.SESSION)
         self.assertEqual(rec["command"], "echo hello")
         self.assertEqual(rec["cwd"], self.dir)
+
+
+class PreToolGuardBashWriteTest(BashGuardTest):
+    """The Edit/Write guard must not be bypassable via shell spellings."""
+
+    def make_final_adr(self) -> str:
+        adr_dir = os.path.join(self.dir, "docs", "adr")
+        os.makedirs(adr_dir, exist_ok=True)
+        path = os.path.join(adr_dir, "0001-test-decision.md")
+        with open(path, "w", encoding="utf-8") as f:
+            f.write("---\nstatus: accepted\n---\n# decision\n")
+        return path
+
+    def test_denies_redirect_to_protected_files(self):
+        for cmd in ("echo FOO=1 >> .env", "cat > .env",
+                    "echo x > deploy.pem", "echo hook > .git/hooks/pre-commit"):
+            self.assert_denied(cmd)
+
+    def test_denies_tee_and_dd_to_protected_files(self):
+        self.assert_denied("echo SECRET=1 | tee .env")
+        self.assert_denied("dd if=blob of=secrets/dump.bin")
+
+    def test_denies_shell_writes_to_finalized_adr(self):
+        adr = self.make_final_adr()
+        self.assert_denied(f"echo pwned >> {adr}")                    # absolute
+        self.assert_denied("echo pwned >> docs/adr/0001-test-decision.md")  # cwd-relative
+        self.assert_denied(f"sed -i '' 's/accepted/rejected/' {adr}")
+
+    def test_denies_reading_secrets(self):
+        for cmd in ("cat .env", "head -n 3 secrets/token.txt", "source .env",
+                    "base64 deploy.pem"):
+            self.assert_denied(cmd)
+
+    def test_allows_ordinary_writes_and_reads(self):
+        for cmd in ("echo hi > /tmp/out.txt", "cat .env.example",
+                    "echo note >> docs/STATUS.md", "sed -i '' 's/a/b/' README.md",
+                    "tail -f app.log", "python3 scripts/checks.py > /tmp/checks.log"):
+            self.assert_allowed(cmd)
 
 
 class PreToolGuardWriteTest(TmpProjectTest):

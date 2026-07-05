@@ -20,6 +20,12 @@ updated: 2026-07-05
 
 ## Recently done
 
+- 2026-07-05 — Guard-bypass audit verified by probe, then fixed: bash spellings of
+  protected writes/reads (>>, tee, sed -i, dd of=, cat/source on secrets) now denied;
+  force-push (-f / flag-after-branch), rm -rf ${HOME}/"$HOME"//*, checkout -- . variants
+  caught; notify.py AppleScript escaping; µs timestamps close the stop-gate same-second
+  gap. 26 hook tests. Deferred with issues: log rotation (0005), issue lint (0006),
+  codemap hashing (0007), MCP onboarding (0008).
 - 2026-07-05 — Stop gate shipped (hooks/stop_gate.py): ending a turn after code edits
   requires a passing full checks.py run (rule 4, now deterministic). post_edit logs edits,
   checks.py records outcomes, bash audit enriched with session/cwd. /go dispatcher skill

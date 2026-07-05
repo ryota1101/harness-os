@@ -56,7 +56,9 @@ def write_state(ok: bool, ran: int, only: str | None) -> None:
     try:
         d = os.path.join(ROOT, ".claude", "logs")
         os.makedirs(d, exist_ok=True)
-        state = {"ts": datetime.datetime.now().isoformat(timespec="seconds"),
+        # Microseconds to match .claude/hooks/_lib.py: the stop gate compares
+        # these timestamps as strings and must order same-second events.
+        state = {"ts": datetime.datetime.now().isoformat(timespec="microseconds"),
                  "ok": ok, "ran": ran, "only": only}
         with open(os.path.join(d, "last-checks.json"), "w", encoding="utf-8") as f:
             json.dump(state, f)

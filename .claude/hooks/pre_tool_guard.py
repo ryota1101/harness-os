@@ -9,6 +9,11 @@ File writes:
     except the status-line edit needed to mark one superseded.
 Bash commands:
   - DENY a tight list of catastrophic commands (rm -rf /, curl|sh, fork bomb...).
+  - DENY the common shell spellings of a protected-file write (>, >>, tee,
+    sed -i, dd of=) and of a secret read (cat/head/... on .env, keys, secrets/),
+    so the file-write guard can't be sidestepped by switching tools. This is an
+    "oops" net for a cooperative agent, not a sandbox: exotic spellings
+    (python -c, xargs...) still get through by design.
   - ASK (escalate to the human) for risky-but-sometimes-legit commands
     (force push, hard reset, git clean, DROP TABLE...).
   - Audit-log every command to .claude/logs/bash-audit.jsonl.
@@ -23,7 +28,7 @@ import re
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from _lib import append_jsonl, log, read_stdin_json, run_failopen
+from _lib import append_jsonl, log, project_dir, read_stdin_json, run_failopen
 
 # --- file-write protection ---------------------------------------------------
 
@@ -103,8 +108,16 @@ def check_file_write(tool_name: str, tool_input: dict) -> None:
 
 # --- bash protection ----------------------------------------------------------
 
+# A force flag is either --force (but not --force-with-lease) or a combined
+# short-flag token containing f (-f, -uf...), which must follow whitespace so
+# the -with-lease / -follow-tags tails of long flags can't match.
+FORCE_FLAG = r"(?:--force(?!-with-lease)\b|\s-[a-zA-Z]*f[a-zA-Z]*\b)"
+# Root/home target for rm: /, /*, ~, $HOME, ${HOME} — bare or quoted, with an
+# optional trailing / or /*. Deliberately does NOT match subpaths ($HOME/data).
+RM_ROOT_TARGET = r"[\"']?(?:/|~|\$\{?HOME\}?)/?\*?[\"']?(?=\s|$|[;|&])"
+
 BASH_DENY = [
-    (re.compile(r"\brm\s+(-[a-zA-Z]*[rR][a-zA-Z]*f[a-zA-Z]*|-[a-zA-Z]*f[a-zA-Z]*[rR][a-zA-Z]*)\s+(/|~/?|\$HOME)(\s|$|/\*)"),
+    (re.compile(r"\brm\s+(-[a-zA-Z]*[rR][a-zA-Z]*f[a-zA-Z]*|-[a-zA-Z]*f[a-zA-Z]*[rR][a-zA-Z]*)\s+(-[^\s;|&]+\s+)*" + RM_ROOT_TARGET),
      "recursive delete of root or home directory."),
     (re.compile(r"\bmkfs(\.| )"), "filesystem formatting."),
     (re.compile(r">\s*/dev/sd[a-z]"), "writing directly to a block device."),
@@ -112,15 +125,17 @@ BASH_DENY = [
      "piping a remote script into a shell. Download it, let the human inspect it, then run."),
     (re.compile(r":\s*\(\s*\)\s*\{\s*:\s*\|\s*:\s*&\s*\}\s*;\s*:"), "fork bomb."),
     (re.compile(r"\bchmod\s+(-[a-zA-Z]+\s+)*777\s+/(\s|$)"), "chmod 777 on root."),
-    (re.compile(r"\bgit\s+push\b.*--force(?!-with-lease)\b.*\s(main|master)\b"),
+    (re.compile(r"\bgit\s+push\b(?=[^|;&]*" + FORCE_FLAG + r")[^|;&]*\s(main|master)\b"),
      "force-pushing to main/master. Use --force-with-lease on a feature branch, or have the human do it."),
 ]
 
 BASH_ASK = [
-    (re.compile(r"\bgit\s+push\b.*--force(?!-with-lease)\b"), "force push (consider --force-with-lease)"),
+    (re.compile(r"\bgit\s+push\b(?=[^|;&]*" + FORCE_FLAG + r")"),
+     "force push (consider --force-with-lease)"),
     (re.compile(r"\bgit\s+reset\s+--hard\b"), "hard reset discards uncommitted work"),
     (re.compile(r"\bgit\s+clean\b[^|;&]*-[a-zA-Z]*f"), "git clean permanently deletes untracked files"),
-    (re.compile(r"\bgit\s+(checkout|restore)\s+\.\s*$"), "this discards every uncommitted change"),
+    (re.compile(r"\bgit\s+(checkout|restore)\s+(--\s+)?\.(?=\s*($|[;|&]))"),
+     "this discards every uncommitted change"),
     (re.compile(r"\bdd\b[^|;&]*\bof=/dev/"), "dd onto a device"),
     (re.compile(r"\b(DROP\s+(TABLE|DATABASE|SCHEMA)|TRUNCATE\s+TABLE)\b", re.IGNORECASE),
      "destructive SQL"),
@@ -147,6 +162,74 @@ BASH_ASK = [
 ]
 
 
+# The file-write guard above only sees Edit/Write tools; these catch the same
+# writes spelled as shell commands. Targets are extracted per pipeline segment
+# ([^|;&] keeps a match inside one segment) and checked against PROTECTED_WRITE
+# and ADR immutability.
+BASH_WRITE_TARGETS = [
+    re.compile(r"(?:^|[^><])>{1,2}\s*([^\s;|&<>]+)"),      # > f, >> f, 2> f
+    re.compile(r"\btee\s+(?:-[a-zA-Z]+\s+)*([^\s;|&]+)"),  # tee [-a] f
+    re.compile(r"\bdd\b[^|;&]*?\bof=([^\s;|&]+)"),         # dd of=f
+]
+# sed with an in-place flag: the file operand is the last token of the segment
+# (multi-file edits with a protected file in the middle are accepted misses).
+SED_IN_PLACE = re.compile(
+    r"\bsed\b(?=[^|;&]*\s(?:-[a-zA-Z]*i[a-zA-Z]*|--in-place)\b)[^|;&]*")
+
+# Read-parity with permissions.deny Read rules in settings.json: the paths the
+# Read tool may not touch, a bash reader may not either.
+PROTECTED_READ = [
+    (re.compile(r"(^|/)\.env(\.[^/]+)?$"),
+     "env files hold secrets; never read them into context. Ask the human for the variable you need."),
+    (re.compile(r"\.(pem|key|p12|pfx)$"), "private key material is off limits."),
+    (re.compile(r"(^|/)id_(rsa|ed25519|ecdsa|dsa)(\.pub)?$"), "SSH key material is off limits."),
+    (re.compile(r"(^|/)secrets?/"), "the secrets/ directory is off limits to the agent."),
+]
+BASH_READER = re.compile(
+    r"\b(?:cat|head|tail|less|more|bat|strings|xxd|od|base64|source)\s+([^|;&]*)")
+
+
+def bash_write_targets(command: str) -> list:
+    targets = []
+    for pat in BASH_WRITE_TARGETS:
+        targets += pat.findall(command)
+    for segment in SED_IN_PLACE.findall(command):
+        operands = [t for t in segment.split()[1:] if not t.startswith("-")]
+        if operands:
+            targets.append(operands[-1])
+    return [t.strip("'\"") for t in targets]
+
+
+def check_bash_writes(command: str, cwd: str) -> None:
+    for target in bash_write_targets(command):
+        norm = target.replace("\\", "/")
+        if ALLOWED_ENV_FILES.search(norm):
+            continue
+        for pattern, reason in PROTECTED_WRITE:
+            if pattern.search(norm):
+                deny("Bash", f"write to {target}", reason)
+        if ADR_PATH.search(norm):
+            path = target if os.path.isabs(target) else os.path.join(cwd, target)
+            if adr_status_is_final(path):
+                deny("Bash", f"write to {target}",
+                     "finalized ADRs are immutable history. To change the decision, "
+                     "create a superseding ADR with /adr; the status-line update "
+                     "goes through the Edit tool, not shell redirection.")
+
+
+def check_bash_reads(command: str) -> None:
+    for args in BASH_READER.findall(command):
+        for token in args.split():
+            if token.startswith("-"):
+                continue
+            norm = token.strip("'\"").replace("\\", "/")
+            if ALLOWED_ENV_FILES.search(norm):
+                continue
+            for pattern, reason in PROTECTED_READ:
+                if pattern.search(norm):
+                    deny("Bash", f"read of {token}", reason)
+
+
 def audit_bash(command: str, payload: dict) -> None:
     append_jsonl("bash-audit.jsonl",
                  session=payload.get("session_id", ""),
@@ -160,6 +243,8 @@ def check_bash(tool_input: dict, payload: dict) -> None:
     for pattern, reason in BASH_DENY:
         if pattern.search(command):
             deny("Bash", command[:120], reason)
+    check_bash_writes(command, payload.get("cwd") or project_dir())
+    check_bash_reads(command)
     for pattern, reason in BASH_ASK:
         if pattern.search(command):
             ask_human("Bash", command[:120], reason)
