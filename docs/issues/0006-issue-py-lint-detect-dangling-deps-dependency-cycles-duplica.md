@@ -1,14 +1,14 @@
 ---
 id: 0006
 title: issue.py lint: detect dangling deps, dependency cycles, duplicate ids
-status: open
+status: done
 priority: P3
 labels: [harness]
 depends: []
 spec: 
 assignee:
 created: 2026-07-05
-closed:
+closed: 2026-07-05
 ---
 
 ## Goal
@@ -31,4 +31,11 @@ warning anywhere. Dependency cycles likewise deadlock silently, and a duplicate
 
 ## Notes
 
-(Append progress notes, decisions, and dead ends here while working. Newest last.)
+- 2026-07-05 — Implemented. `issue.py lint` reports duplicate ids, unknown deps,
+  self-deps, and dependency cycles (iterative DFS), exit 1 on any finding.
+  `ready`/`brief` now warn on stderr for any unfinished issue with an unknown
+  dep (stricter than the "only unknown" criterion — any unknown dep dooms the
+  issue eventually). Added CLAUDE_ISSUES_DIR env override so tests run the CLI
+  as a subprocess against a fixture dir. Evidence: 8 new tests in
+  tests/test_issue_cli.py, checks.py 34/34 pass, `lint` on the real tracker: OK
+  (9 issues).

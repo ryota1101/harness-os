@@ -15,6 +15,7 @@ Usage:
   python3 scripts/issue.py claim 0001     # -> in-progress
   python3 scripts/issue.py status 0001 blocked|review|open
   python3 scripts/issue.py close 0001     # -> done (+ closed date)
+  python3 scripts/issue.py lint           # dangling deps, cycles, duplicate ids
 """
 import argparse
 import datetime
@@ -23,7 +24,8 @@ import re
 import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-ISSUES_DIR = os.path.join(ROOT, "docs", "issues")
+# Env override exists for the test suite (point at a fixture dir), not for use.
+ISSUES_DIR = os.environ.get("CLAUDE_ISSUES_DIR") or os.path.join(ROOT, "docs", "issues")
 STATUSES = ["open", "in-progress", "blocked", "review", "done"]
 PRIORITIES = ["P0", "P1", "P2", "P3"]
 
@@ -181,8 +183,28 @@ def ready_issues(issues=None) -> list:
     return out
 
 
+def unknown_dep_warnings(issues) -> list:
+    """Unfinished issues depending on ids that match no issue — they can never
+    become ready, so ready/brief must not let them rot silently."""
+    ids = {i["id"] for i in issues}
+    warnings = []
+    for issue in issues:
+        if issue.get("status") == "done":
+            continue
+        unknown = [d for d in (x.zfill(4) for x in issue.get("depends", []))
+                   if d not in ids]
+        if unknown:
+            warnings.append(
+                f"warning: issue {issue['id']} depends on unknown issue(s) "
+                f"{','.join(unknown)} and will never be ready — fix with issue.py lint")
+    return warnings
+
+
 def cmd_ready(_args) -> None:
-    ready = ready_issues()
+    issues = load_issues()
+    for w in unknown_dep_warnings(issues):
+        print(w, file=sys.stderr)
+    ready = ready_issues(issues)
     if not ready:
         print("no ready issues (everything is done, blocked, or in progress)")
         return
@@ -195,6 +217,8 @@ def cmd_brief(_args) -> None:
     if not issues:
         print("No issues yet. Create the first with: python3 scripts/issue.py new \"<title>\"")
         return
+    for w in unknown_dep_warnings(issues):
+        print(w, file=sys.stderr)
     in_progress = [i for i in issues if i.get("status") == "in-progress"]
     if in_progress:
         print("In progress: " + "; ".join(fmt(i) for i in in_progress))
@@ -203,6 +227,62 @@ def cmd_brief(_args) -> None:
         print("Ready (unblocked): " + "; ".join(fmt(i) for i in ready[:5]))
     counts = {s: sum(1 for i in issues if i.get("status") == s) for s in STATUSES}
     print("Counts: " + " | ".join(f"{s}:{n}" for s, n in counts.items() if n))
+
+
+def lint_problems(issues) -> list:
+    problems = []
+
+    by_id = {}
+    for issue in issues:
+        by_id.setdefault(issue["id"], []).append(issue["_file"])
+    for issue_id, files in sorted(by_id.items()):
+        if len(files) > 1:
+            problems.append(f"duplicate id {issue_id}: {', '.join(files)}")
+
+    deps = {i["id"]: [d.zfill(4) for d in i.get("depends", [])] for i in issues}
+    for issue_id, issue_deps in sorted(deps.items()):
+        for dep in issue_deps:
+            if dep not in by_id:
+                problems.append(f"issue {issue_id} depends on unknown issue {dep}")
+            if dep == issue_id:
+                problems.append(f"issue {issue_id} depends on itself")
+
+    # Cycle detection: iterative DFS with white/grey/black coloring.
+    state = {}  # id -> "visiting" | "done"
+    for start in sorted(deps):
+        if state.get(start):
+            continue
+        stack = [(start, iter(deps[start]))]
+        state[start] = "visiting"
+        path = [start]
+        while stack:
+            node, it = stack[-1]
+            for dep in it:
+                if dep not in deps or state.get(dep) == "done":
+                    continue
+                if state.get(dep) == "visiting":
+                    cycle = path[path.index(dep):] + [dep]
+                    problems.append("dependency cycle: " + " -> ".join(cycle))
+                    continue
+                state[dep] = "visiting"
+                path.append(dep)
+                stack.append((dep, iter(deps[dep])))
+                break
+            else:
+                state[node] = "done"
+                stack.pop()
+                path.pop()
+    return problems
+
+
+def cmd_lint(_args) -> None:
+    issues = load_issues()
+    problems = lint_problems(issues)
+    for p in problems:
+        print(p)
+    if problems:
+        sys.exit(1)
+    print(f"issue lint: OK ({len(issues)} issues)")
 
 
 def cmd_show(args) -> None:
@@ -252,6 +332,7 @@ def main() -> None:
 
     sub.add_parser("ready", help="open issues with no open blockers").set_defaults(func=cmd_ready)
     sub.add_parser("brief", help="one-screen summary").set_defaults(func=cmd_brief)
+    sub.add_parser("lint", help="dangling deps, cycles, duplicate ids").set_defaults(func=cmd_lint)
 
     p_show = sub.add_parser("show", help="print an issue")
     p_show.add_argument("id")
