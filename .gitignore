@@ -1,0 +1,34 @@
+# OS / editor noise
+.DS_Store
+*.swp
+*.swo
+
+# Secrets — never commit (the harness also blocks agent reads/writes of these)
+.env
+.env.*
+!.env.example
+secrets/
+*.pem
+*.key
+
+# Personal harness state — per-developer, not shared
+CLAUDE.local.md
+.claude/settings.local.json
+.claude/logs/
+.claude/handoff/
+.claude/scheduled_tasks.lock
+.claude/__pycache__/
+.claude/hooks/__pycache__/
+
+# Language artifacts — extend as the stack grows
+__pycache__/
+*.pyc
+.venv/
+node_modules/
+dist/
+build/
+target/
+coverage/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/

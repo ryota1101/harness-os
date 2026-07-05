@@ -1,0 +1,22 @@
+{
+  "$comment": "Single source of truth for this project's dev commands. Read by .claude/hooks/post_edit.py (format-on-edit), scripts/checks.py (lint/typecheck/test/build gates), and CI — so the agent, the hooks, and CI can never disagree about how to run things. Flip 'enabled' to true (or add entries) as the stack takes shape. Commands are argv arrays executed without a shell. '{file}' is replaced with the edited file's path. Globs match the file's repo-relative path; '|' separates alternatives.",
+  "format": [
+    { "glob": "*.py", "command": ["ruff", "format", "{file}"], "enabled": false },
+    { "glob": "*.js|*.jsx|*.ts|*.tsx|*.json|*.css|*.scss|*.html", "command": ["npx", "--no-install", "prettier", "--write", "{file}"], "enabled": false },
+    { "glob": "*.go", "command": ["gofmt", "-w", "{file}"], "enabled": false },
+    { "glob": "*.rs", "command": ["rustfmt", "{file}"], "enabled": false }
+  ],
+  "lint": [
+    { "name": "ruff", "command": ["ruff", "check", "."], "enabled": false },
+    { "name": "eslint", "command": ["npx", "--no-install", "eslint", "."], "enabled": false }
+  ],
+  "typecheck": [
+    { "name": "mypy", "command": ["python3", "-m", "mypy", "."], "enabled": false },
+    { "name": "tsc", "command": ["npx", "--no-install", "tsc", "--noEmit"], "enabled": false }
+  ],
+  "test": [
+    { "name": "pytest", "command": ["python3", "-m", "pytest", "-q"], "enabled": false },
+    { "name": "vitest", "command": ["npx", "--no-install", "vitest", "run"], "enabled": false }
+  ],
+  "build": []
+}

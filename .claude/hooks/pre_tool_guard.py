@@ -1,0 +1,194 @@
+#!/usr/bin/env python3
+"""PreToolUse gate: deterministic protection that CLAUDE.md prose cannot provide.
+
+Fires on Edit|Write|MultiEdit|NotebookEdit and on Bash (see .claude/settings.json).
+
+File writes:
+  - DENY edits to secrets (.env*, keys), lockfiles, .git internals.
+  - DENY edits to finalized ADRs (status: accepted/superseded/deprecated/rejected),
+    except the status-line edit needed to mark one superseded.
+Bash commands:
+  - DENY a tight list of catastrophic commands (rm -rf /, curl|sh, fork bomb...).
+  - ASK (escalate to the human) for risky-but-sometimes-legit commands
+    (force push, hard reset, git clean, DROP TABLE...).
+  - Audit-log every command to .claude/logs/bash-audit.jsonl.
+
+Exit semantics: exit 2 + stderr = block (reason fed back to Claude).
+JSON on stdout with permissionDecision "ask" = escalate to human. Exit 0 = allow.
+Keep the deny/ask lists surgical: false positives erode trust in every gate.
+"""
+import json
+import os
+import re
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from _lib import log, project_dir, read_stdin_json, run_failopen
+
+# --- file-write protection ---------------------------------------------------
+
+ALLOWED_ENV_FILES = re.compile(r"(^|/)\.env\.(example|sample|template)$")
+
+PROTECTED_WRITE = [
+    (re.compile(r"(^|/)\.env(\.[^/]+)?$"),
+     "env files hold secrets. A human must edit them; describe the variable you need instead."),
+    (re.compile(r"(^|/)(package-lock\.json|pnpm-lock\.yaml|yarn\.lock|bun\.lockb|bun\.lock|Cargo\.lock|poetry\.lock|uv\.lock|Gemfile\.lock|composer\.lock|go\.sum)$"),
+     "lockfiles are generated artifacts. Run the package manager (npm/pnpm/cargo/uv...) instead of editing them."),
+    (re.compile(r"(^|/)\.git/"),
+     "never edit .git internals directly. Use git commands."),
+    (re.compile(r"\.(pem|key|p12|pfx)$"),
+     "private key material is off limits."),
+    (re.compile(r"(^|/)id_(rsa|ed25519|ecdsa|dsa)(\.pub)?$"),
+     "SSH key material is off limits."),
+    (re.compile(r"(^|/)secrets?/"),
+     "the secrets/ directory is off limits to the agent."),
+]
+
+ADR_PATH = re.compile(r"(^|/)docs/adr/\d{4}-[^/]+\.md$")
+ADR_FINAL_STATUS = re.compile(
+    r"^status:\s*\"?(accepted|superseded|deprecated|rejected)", re.IGNORECASE | re.MULTILINE
+)
+
+
+def adr_status_is_final(path: str) -> bool:
+    try:
+        with open(path, encoding="utf-8") as f:
+            head = f.read(2000)
+        return bool(ADR_FINAL_STATUS.search(head))
+    except OSError:
+        return False  # file doesn't exist yet -> creating a new ADR is fine
+
+
+def deny(tool: str, target: str, reason: str) -> None:
+    log("pretool_deny", tool=tool, target=target, reason=reason)
+    print(f"BLOCKED by harness ({tool} -> {target}): {reason}", file=sys.stderr)
+    sys.exit(2)
+
+
+def ask_human(tool: str, target: str, reason: str) -> None:
+    log("pretool_ask", tool=tool, target=target, reason=reason)
+    print(json.dumps({
+        "hookSpecificOutput": {
+            "hookEventName": "PreToolUse",
+            "permissionDecision": "ask",
+            "permissionDecisionReason": f"Harness escalation: {reason}",
+        }
+    }))
+    sys.exit(0)
+
+
+def check_file_write(tool_name: str, tool_input: dict) -> None:
+    path = tool_input.get("file_path") or tool_input.get("notebook_path") or ""
+    if not path:
+        return
+    norm = path.replace("\\", "/")
+
+    if ALLOWED_ENV_FILES.search(norm):
+        return
+    for pattern, reason in PROTECTED_WRITE:
+        if pattern.search(norm):
+            deny(tool_name, path, reason)
+
+    if ADR_PATH.search(norm) and adr_status_is_final(path):
+        # Permit only the status-line transition (accepted -> superseded by ADR-XXXX).
+        if tool_name == "Edit":
+            old = tool_input.get("old_string", "")
+            new = tool_input.get("new_string", "")
+            if "status:" in old and "status:" in new:
+                return
+        deny(tool_name, path,
+             "finalized ADRs are immutable history. To change the decision, create a "
+             "superseding ADR with /adr; only the status line of the old one may change.")
+
+
+# --- bash protection ----------------------------------------------------------
+
+BASH_DENY = [
+    (re.compile(r"\brm\s+(-[a-zA-Z]*[rR][a-zA-Z]*f[a-zA-Z]*|-[a-zA-Z]*f[a-zA-Z]*[rR][a-zA-Z]*)\s+(/|~/?|\$HOME)(\s|$|/\*)"),
+     "recursive delete of root or home directory."),
+    (re.compile(r"\bmkfs(\.| )"), "filesystem formatting."),
+    (re.compile(r">\s*/dev/sd[a-z]"), "writing directly to a block device."),
+    (re.compile(r"\b(curl|wget)\b[^|;&]*\|\s*(ba|z|da|fi)?sh\b"),
+     "piping a remote script into a shell. Download it, let the human inspect it, then run."),
+    (re.compile(r":\s*\(\s*\)\s*\{\s*:\s*\|\s*:\s*&\s*\}\s*;\s*:"), "fork bomb."),
+    (re.compile(r"\bchmod\s+(-[a-zA-Z]+\s+)*777\s+/(\s|$)"), "chmod 777 on root."),
+    (re.compile(r"\bgit\s+push\b.*--force(?!-with-lease)\b.*\s(main|master)\b"),
+     "force-pushing to main/master. Use --force-with-lease on a feature branch, or have the human do it."),
+]
+
+BASH_ASK = [
+    (re.compile(r"\bgit\s+push\b.*--force(?!-with-lease)\b"), "force push (consider --force-with-lease)"),
+    (re.compile(r"\bgit\s+reset\s+--hard\b"), "hard reset discards uncommitted work"),
+    (re.compile(r"\bgit\s+clean\b[^|;&]*-[a-zA-Z]*f"), "git clean permanently deletes untracked files"),
+    (re.compile(r"\bgit\s+(checkout|restore)\s+\.\s*$"), "this discards every uncommitted change"),
+    (re.compile(r"\bdd\b[^|;&]*\bof=/dev/"), "dd onto a device"),
+    (re.compile(r"\b(DROP\s+(TABLE|DATABASE|SCHEMA)|TRUNCATE\s+TABLE)\b", re.IGNORECASE),
+     "destructive SQL"),
+    # Cloud CLIs: destructive or irreversible operations escalate to the human.
+    # Read/list/describe stay silent; the goal is a gate on teardown, not on inspection.
+    (re.compile(r"\bterraform\s+(destroy\b|apply\b[^|;&]*-auto-approve)"),
+     "terraform destroy / unattended apply changes real infrastructure"),
+    (re.compile(r"\baws\b[^|;&]*\b(delete-[a-z-]+|terminate-instances|rb\b|deregister-[a-z-]+)"),
+     "destructive AWS operation"),
+    (re.compile(r"\baws\s+s3\s+rm\b[^|;&]*--recursive"),
+     "recursive S3 delete"),
+    (re.compile(r"\bgcloud\b[^|;&]*\bdelete\b"),
+     "destructive gcloud operation"),
+    (re.compile(r"\baz\b[^|;&]*\bdelete\b"),
+     "destructive Azure CLI operation"),
+    (re.compile(r"\bkubectl\s+delete\s+(ns|namespace|pv|pvc|deployment|statefulset|node)\b|\bkubectl\s+delete\b[^|;&]*--all\b"),
+     "kubectl delete on cluster-level or stateful resources"),
+    (re.compile(r"\bkubectl\s+drain\b"),
+     "kubectl drain evicts workloads from a node"),
+    (re.compile(r"\bhelm\s+(uninstall|delete)\b"),
+     "helm uninstall removes a release"),
+    (re.compile(r"\b(docker|podman)\s+(system|volume|image|container)\s+prune\b[^|;&]*(-a\b|--all\b|--volumes\b)"),
+     "docker prune with -a/--volumes deletes shared local state"),
+]
+
+
+def audit_bash(command: str) -> None:
+    try:
+        import datetime
+        d = os.path.join(project_dir(), ".claude", "logs")
+        os.makedirs(d, exist_ok=True)
+        rec = {"ts": datetime.datetime.now().isoformat(timespec="seconds"),
+               "command": command[:2000]}
+        with open(os.path.join(d, "bash-audit.jsonl"), "a", encoding="utf-8") as f:
+            f.write(json.dumps(rec, ensure_ascii=False) + "\n")
+    except Exception:
+        pass
+
+
+def check_bash(tool_input: dict) -> None:
+    command = tool_input.get("command", "") or ""
+    audit_bash(command)
+    for pattern, reason in BASH_DENY:
+        if pattern.search(command):
+            deny("Bash", command[:120], reason)
+    for pattern, reason in BASH_ASK:
+        if pattern.search(command):
+            ask_human("Bash", command[:120], reason)
+
+
+def main() -> None:
+    payload = read_stdin_json()
+    tool_name = payload.get("tool_name", "")
+    tool_input = payload.get("tool_input", {}) or {}
+
+    if tool_name == "Bash":
+        check_bash(tool_input)
+    elif tool_name in ("Edit", "Write", "NotebookEdit"):
+        check_file_write(tool_name, tool_input)
+    elif tool_name == "MultiEdit":
+        # MultiEdit carries one file_path plus an edits[] array; path checks suffice,
+        # but the ADR status-line exception needs per-edit inspection.
+        edits = tool_input.get("edits") or [{}]
+        for edit in edits:
+            merged = {"file_path": tool_input.get("file_path", ""), **edit}
+            check_file_write("Edit", merged)
+    sys.exit(0)
+
+
+if __name__ == "__main__":
+    run_failopen(main)

@@ -1,0 +1,34 @@
+<!-- Keep under 60 lines. Rewritten via /status. Head is auto-injected at session start. -->
+
+# Status
+
+updated: 2026-07-04
+
+## Now
+
+- Hardening the harness itself. Model/effort router design is at v0.2
+  (docs/specs/model-effort-router/design.md) — next concrete step is the Phase 0
+  hook-mechanics PoC (issue 0003).
+- Toolchain still unconfigured for a real stack (issue 0001) — blocks checks.py having teeth.
+
+## Next
+
+- Issue 0003 — router Phase 0: verify updatedInput/PostToolUse/variant-frontmatter behavior.
+- Issue 0004 — document least-privilege cloud credentials for agent sessions.
+- Write docs/ARCHITECTURE.md once real code exists (issue 0002).
+
+## Recently done
+
+- 2026-07-04 — pre_tool_guard.py now escalates destructive cloud-CLI commands (terraform
+  destroy/auto-approve apply, aws/gcloud/az deletes, kubectl delete on stateful resources,
+  helm uninstall, docker prune -a); fixture-tested.
+- 2026-07-04 — Router design reworked to v0.2: failure triage (environment vs capability vs
+  verifier error) to prevent false escalations; effort ladder via agent-variant frontmatter;
+  correction layer moved SubagentStop -> PostToolUse(Task). Moved into docs/specs/.
+- 2026-06-12 — Harness scaffolded: hooks, toolchain manifest, issue CLI, checks runner,
+  codemap, skills, subagents, workflows.
+
+## Risks / Blockers
+
+- Router design depends on one unverified hook behavior (updatedInput rewriting Task
+  subagent_type) — resolve via issue 0003 before building Hooks 1/2.

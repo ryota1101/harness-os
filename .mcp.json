@@ -1,0 +1,15 @@
+{
+  "$comment": "Project-scoped MCP servers, shared via git. Rule of thumb: prefer a CLI (gh, aws, etc.) over an MCP server when one exists — CLIs are the most context-efficient integration. These two earn their place: context7 fetches current library docs (kills hallucinated APIs), playwright lets the agent verify UI changes in a real browser. Remove what you don't use. Never put secrets here — use ${ENV_VAR} expansion.",
+  "mcpServers": {
+    "context7": {
+      "type": "stdio",
+      "command": "npx",
+      "args": ["-y", "@upstash/context7-mcp"]
+    },
+    "playwright": {
+      "type": "stdio",
+      "command": "npx",
+      "args": ["-y", "@playwright/mcp@latest"]
+    }
+  }
+}

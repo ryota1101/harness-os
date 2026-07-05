@@ -1,0 +1,33 @@
+# CI runs the SAME scripts the agent and hooks run (gate parity — local and
+# CI can never drift): scripts/checks.py reads .claude/toolchain.json, exactly
+# as the /check skill and the PostToolUse format hook do. Stack-specific setup
+# (npm ci, cargo fetch, etc.) gets added here when toolchain.json gains real
+# enabled entries.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  gates:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Run gates (same command as local)
+        run: python3 scripts/checks.py
+
+      - name: Check codemap freshness
+        id: codemap
+        run: python3 scripts/codemap.py --check
+        continue-on-error: true
+
+      - name: Warn when codemap is stale
+        if: steps.codemap.outcome == 'failure'
+        run: echo "::warning::docs/codemap.json is stale — run 'python3 scripts/codemap.py' (or the /codemap skill) and commit the result."
