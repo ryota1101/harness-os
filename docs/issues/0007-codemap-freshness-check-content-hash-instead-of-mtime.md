@@ -1,14 +1,14 @@
 ---
 id: 0007
 title: codemap freshness check: content hash instead of mtime
-status: open
+status: done
 priority: P3
 labels: [harness]
 depends: []
 spec: 
 assignee:
 created: 2026-07-05
-closed:
+closed: 2026-07-05
 ---
 
 ## Goal
@@ -33,4 +33,13 @@ enforce it.
 
 ## Notes
 
-(Append progress notes, decisions, and dead ends here while working. Newest last.)
+- 2026-07-05 — Implemented. codemap.json now embeds `sources_digest` (sha256 over
+  sorted code-file paths + contents); `--check` compares stored vs recomputed
+  digest — mtimes are out of the picture entirely. Scope kept to code files
+  (same as the old check) so doc-only changes don't demand a regen.
+  session_context.py freshness line now shells out to `codemap.py --check`
+  instead of duplicating the logic (hook can never disagree with CI). CI's
+  continue-on-error + warning step replaced with a hard gate. Evidence:
+  7 fixture tests in tests/test_codemap.py (incl. touch→fresh and
+  content-change-with-OLDER-mtime→stale), checks.py 41/41 pass; on the real
+  repo `touch scripts/*.py` then `--check` → "codemap: fresh".

@@ -38,19 +38,19 @@ def codemap_freshness(root):
     codemap = os.path.join(root, "docs", "codemap.json")
     if not os.path.isfile(codemap):
         return "docs/codemap.json: not generated yet (run /codemap once source code exists)."
-    map_mtime = os.path.getmtime(codemap)
-    newest = 0.0
-    tracked = run(["git", "ls-files"], root)
-    code_exts = (".py", ".js", ".jsx", ".ts", ".tsx", ".go", ".rs", ".java", ".rb", ".c", ".cpp", ".h")
-    for rel in tracked.splitlines():
-        if rel.endswith(code_exts):
-            p = os.path.join(root, rel)
-            try:
-                newest = max(newest, os.path.getmtime(p))
-            except OSError:
-                pass
-    if newest > map_mtime + 60:
-        return "docs/codemap.json: STALE (source files changed since last generation — run /codemap)."
+    # Delegate to the same check CI runs (content digest, not mtime) so this
+    # hook can never disagree with the gate.
+    script = os.path.join(root, "scripts", "codemap.py")
+    if not os.path.isfile(script):
+        return ""
+    try:
+        res = subprocess.run([sys.executable, script, "--check"], cwd=root,
+                             capture_output=True, text=True, timeout=10)
+        if res.returncode != 0:
+            return ("docs/codemap.json: STALE (source files changed since last "
+                    "generation — run /codemap).")
+    except Exception:
+        pass
     return ""
 
 
