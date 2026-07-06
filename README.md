@@ -84,7 +84,8 @@ CLAUDE.md                    Project memory: conventions, pointers, read order
 
 ## The development loop
 
-Pick the tier first; the tier picks the process.
+Pick the tier first; the tier picks the process. (CLAUDE.md "Task tiers" is the canonical
+definition — this table is a readable copy; if they ever disagree, CLAUDE.md wins.)
 
 | Tier | Definition | Process |
 |------|------------|---------|
@@ -329,7 +330,10 @@ Hooks and scripts need `python3` on PATH (WSL works as-is). `notify.py` is a no-
 desktop notifier exists. Everything else is plain files.
 
 **How do multiple agents work in parallel?**
-Each agent claims an issue (`python3 scripts/issue.py claim ID`) so the assignee field marks
-ownership, and works in its own git worktree to avoid tree conflicts. Note: issue IDs are
-assigned at creation time, so create issues from one branch (or accept renumbering at merge)
-to avoid ID collisions.
+Serial use is the tested path; parallel use is possible with caveats. Each agent claims an
+issue (`python3 scripts/issue.py claim ID`) so the assignee field marks ownership, and works
+in its own git worktree to avoid tree conflicts. Honest limits: `issue.py` transitions are
+read-modify-write without locking, so two agents claiming the SAME issue at the same moment
+can race (issue 0015 tracks locking); issue IDs are assigned at creation time, so create
+issues from one branch or accept renumbering at merge. With one agent per issue and issues
+created centrally, neither bites in practice.
