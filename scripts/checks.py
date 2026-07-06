@@ -69,10 +69,12 @@ def write_state(ok: bool, ran: int, skipped: int, only: str | None) -> None:
     try:
         d = os.path.join(ROOT, ".claude", "logs")
         os.makedirs(d, exist_ok=True)
-        # Microseconds to match .claude/hooks/_lib.py: the stop gate compares
-        # these timestamps as strings and must order same-second events.
+        # UTC + microseconds to match .claude/hooks/_lib.py: the stop gate
+        # parses and orders these against edit records.
         state = {
-            "ts": datetime.datetime.now().isoformat(timespec="microseconds"),
+            "ts": datetime.datetime.now(datetime.timezone.utc).isoformat(
+                timespec="microseconds"
+            ),
             "ok": ok,
             "ran": ran,
             "skipped": skipped,

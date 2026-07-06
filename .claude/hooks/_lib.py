@@ -42,9 +42,12 @@ def append_jsonl(filename: str, **fields) -> None:
         except OSError:
             pass  # no file yet, or rotation lost a race — appending still works
         rec = {
-            # Microseconds: the stop gate orders edits vs. checks runs by string
-            # comparison; second precision made same-second events ambiguous.
-            "ts": datetime.datetime.now().isoformat(timespec="microseconds"),
+            # UTC + microseconds: the stop gate orders edits vs. checks runs by
+            # parsed timestamp; naive local time reversed order across DST/tz
+            # changes, second precision made same-second events ambiguous.
+            "ts": datetime.datetime.now(datetime.timezone.utc).isoformat(
+                timespec="microseconds"
+            ),
             **fields,
         }
         with open(path, "a", encoding="utf-8") as f:

@@ -6,6 +6,7 @@ JSON payload shape the real event delivers, and assertions on exit code and
 stdout/stderr. The contract is tested, not the internals.
 """
 
+import datetime
 import json
 import os
 import subprocess
@@ -144,6 +145,27 @@ class StopGateTest(TmpProjectTest):
     def test_ignores_other_sessions(self):
         self.add_edit("scripts/foo.py", session="someone-else")
         self.assert_allowed(self.stop())
+
+    def test_orders_mixed_naive_and_utc_timestamps(self):
+        # Legacy records were naive local time; new ones are aware UTC. The
+        # gate must order them by actual instant, not by raw string.
+        local_edit = datetime.datetime(2026, 7, 5, 10, 0, 0).astimezone()
+        self.add_edit("scripts/foo.py", ts="2026-07-05T10:00:00")
+        stale = (local_edit - datetime.timedelta(minutes=5)).astimezone(
+            datetime.timezone.utc
+        )
+        self.set_checks(ok=True, ts=stale.isoformat(timespec="microseconds"))
+        self.assert_blocked(self.stop())
+        fresh = (local_edit + datetime.timedelta(minutes=5)).astimezone(
+            datetime.timezone.utc
+        )
+        self.set_checks(ok=True, ts=fresh.isoformat(timespec="microseconds"))
+        self.assert_allowed(self.stop())
+
+    def test_blocks_on_unparseable_checks_timestamp(self):
+        self.add_edit("scripts/foo.py")
+        self.set_checks(ok=True, ts="not-a-timestamp")
+        self.assert_blocked(self.stop())
 
 
 class BashGuardTest(TmpProjectTest):

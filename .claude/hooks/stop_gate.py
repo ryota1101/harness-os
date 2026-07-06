@@ -19,6 +19,7 @@ Loop guard: when stop_hook_active is true the gate always allows — it nudges a
 most once per stop and can never ping-pong the agent. Fails open like every hook.
 """
 
+import datetime
 import json
 import os
 import re
@@ -41,6 +42,19 @@ def is_exempt(rel_path: str) -> bool:
     return any(p.search(rel_path) for p in EXEMPT)
 
 
+def parse_ts(value) -> "datetime.datetime | None":
+    """Parse an evidence timestamp; naive values (legacy records) count as
+    local time. Ordering by parsed datetime instead of raw string keeps old
+    naive-local and new aware-UTC records comparable."""
+    try:
+        dt = datetime.datetime.fromisoformat(str(value))
+    except (TypeError, ValueError):
+        return None
+    if dt.tzinfo is None:
+        dt = dt.astimezone()
+    return dt
+
+
 def last_code_edit(session_id: str) -> dict | None:
     logs = os.path.join(project_dir(), ".claude", "logs")
     last = None
@@ -59,7 +73,10 @@ def last_code_edit(session_id: str) -> dict | None:
                         rec.get("file", "")
                     ):
                         continue
-                    if last is None or rec.get("ts", "") > last.get("ts", ""):
+                    rec_dt = parse_ts(rec.get("ts"))
+                    if rec_dt is None:
+                        continue
+                    if last is None or rec_dt > parse_ts(last.get("ts")):
                         last = rec
         except OSError:
             continue
@@ -90,11 +107,15 @@ def main() -> None:
         sys.exit(0)
 
     state = checks_state()
+    checks_dt = parse_ts((state or {}).get("ts"))
+    edit_dt = parse_ts(edit.get("ts"))
     if (
         state
         and state.get("ok")
         and not state.get("only")
-        and state.get("ts", "") >= edit.get("ts", "")
+        and checks_dt is not None
+        and edit_dt is not None
+        and checks_dt >= edit_dt
     ):
         sys.exit(0)
 
