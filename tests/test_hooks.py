@@ -338,6 +338,63 @@ class InertTextTest(BashGuardTest):
         self.assert_denied("cat > .env <<'EOF'\nAPI_KEY=x\nEOF")
 
 
+class PostEditBashTest(TmpProjectTest):
+    """Bash-written files must land in the Stop gate's evidence trail —
+    otherwise `cat > app.py` leaves the session looking edit-free (issue 0011)."""
+
+    def bash_post(self, command: str) -> subprocess.CompletedProcess:
+        payload = {
+            "tool_name": "Bash",
+            "tool_input": {"command": command},
+            "session_id": self.SESSION,
+            "cwd": self.dir,
+        }
+        return run_hook("post_edit.py", payload, self.dir)
+
+    def edit_records(self) -> list:
+        path = os.path.join(self.logs, "edits.jsonl")
+        try:
+            with open(path, encoding="utf-8") as f:
+                return [json.loads(line) for line in f]
+        except OSError:
+            return []
+
+    def stop(self) -> subprocess.CompletedProcess:
+        payload = {
+            "session_id": self.SESSION,
+            "hook_event_name": "Stop",
+            "stop_hook_active": False,
+        }
+        return run_hook("stop_gate.py", payload, self.dir)
+
+    def test_heredoc_write_is_logged_relative(self):
+        res = self.bash_post("cat > src/app.py <<'EOF'\nprint(1)\nEOF")
+        self.assertEqual(res.returncode, 0, res.stderr)
+        recs = self.edit_records()
+        self.assertEqual(len(recs), 1)
+        self.assertEqual(recs[0]["file"], "src/app.py")
+        self.assertEqual(recs[0]["via"], "bash")
+
+    def test_bash_written_code_file_triggers_stop_gate(self):
+        self.bash_post("echo 'x = 1' >> scripts/config.py")
+        res = self.stop()
+        out = json.loads(res.stdout)
+        self.assertEqual(out.get("decision"), "block")
+
+    def test_write_outside_repo_does_not_trigger_gate(self):
+        self.bash_post("echo hi > /tmp/scratch-note.txt")
+        res = self.stop()
+        self.assertEqual(res.stdout.strip(), "")
+
+    def test_unresolvable_targets_are_skipped(self):
+        self.bash_post("echo $DATA > $OUTFILE && cat report >> logs/*.txt")
+        self.assertEqual(self.edit_records(), [])
+
+    def test_non_writing_command_logs_nothing(self):
+        self.bash_post("python3 -m unittest discover")
+        self.assertEqual(self.edit_records(), [])
+
+
 class LogRotationTest(TmpProjectTest):
     def test_oversized_log_rotates_before_append(self):
         audit = os.path.join(self.logs, "bash-audit.jsonl")
