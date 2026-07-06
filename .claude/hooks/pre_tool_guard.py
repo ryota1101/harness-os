@@ -133,8 +133,9 @@ def check_file_write(tool_name: str, tool_input: dict) -> None:
 # the -with-lease / -follow-tags tails of long flags can't match.
 FORCE_FLAG = r"(?:--force(?!-with-lease)\b|\s-[a-zA-Z]*f[a-zA-Z]*\b)"
 # Root/home target for rm: /, /*, ~, $HOME, ${HOME} — bare or quoted, with an
-# optional trailing / or /*. Deliberately does NOT match subpaths ($HOME/data).
-RM_ROOT_TARGET = r"[\"']?(?:/|~|\$\{?HOME\}?)/?\*?[\"']?(?=\s|$|[;|&])"
+# optional trailing / or /*, also at the end of a $(...) substitution or
+# subshell. Deliberately does NOT match subpaths ($HOME/data).
+RM_ROOT_TARGET = r"[\"']?(?:/|~|\$\{?HOME\}?)/?\*?[\"']?(?=\s|$|[;|&)])"
 
 BASH_DENY = [
     (
@@ -294,6 +295,46 @@ def check_bash_reads(command: str) -> None:
                     deny("Bash", f"read of {token}", reason)
 
 
+# --- inert-text stripping (issue 0009) -----------------------------------------
+# The guard regexes scan the raw command string and cannot tell executable
+# position from quoted prose, so a commit message DESCRIBING "rm -rf $HOME" was
+# once denied. Two surgical exclusions, each with a hard safety condition:
+#   1. git -m/--message quoted arguments — inert notes git never executes.
+#      Kept visible when a double-quoted one contains $( or ` (those execute).
+#   2. heredoc bodies — but only when nothing feeds a heredoc or pipe into a
+#      shell (`bash <<EOF`, `... | sh` keep their bodies scannable).
+# Everything else (sh -c '...', plain quoted args) is still matched as-is.
+GIT_MESSAGE_ARG = re.compile(
+    r"((?<=\s)-[a-zA-Z]*m[= ]\s*|--message[= ]\s*)('[^']*'|\"[^\"]*\")"
+)
+HEREDOC_TO_SHELL = re.compile(r"\b(?:ba|z|da|k)?sh\b[^|;&]*<<|\|\s*(?:ba|z|da|k)?sh\b")
+HEREDOC_BODY = re.compile(
+    r"(<<-?\s*(['\"]?)(\w+)\2[^\n]*\n)(?:.*?\n)?(\3)(?=\s|[;|&)]|$)", re.DOTALL
+)
+
+
+def _strip_message_arg(match: re.Match) -> str:
+    quoted = match.group(2)
+    if quoted.startswith('"') and ("$(" in quoted or "`" in quoted):
+        return match.group(0)  # command substitution executes — keep it visible
+    return match.group(1) + "''"
+
+
+def strip_inert_text(command: str) -> str:
+    """Remove text the shell treats as data, so prose can't trip the guards."""
+    if re.search(r"\bgit\b", command):
+        parts = re.split(r"([|;&]+)", command)
+        command = "".join(
+            GIT_MESSAGE_ARG.sub(_strip_message_arg, part)
+            if re.search(r"\bgit\b", part)
+            else part
+            for part in parts
+        )
+    if not HEREDOC_TO_SHELL.search(command):
+        command = HEREDOC_BODY.sub(r"\1\4", command)
+    return command
+
+
 def audit_bash(command: str, payload: dict) -> None:
     append_jsonl(
         "bash-audit.jsonl",
@@ -306,13 +347,14 @@ def audit_bash(command: str, payload: dict) -> None:
 def check_bash(tool_input: dict, payload: dict) -> None:
     command = tool_input.get("command", "") or ""
     audit_bash(command, payload)
+    scannable = strip_inert_text(command)
     for pattern, reason in BASH_DENY:
-        if pattern.search(command):
+        if pattern.search(scannable):
             deny("Bash", command[:120], reason)
-    check_bash_writes(command, payload.get("cwd") or project_dir())
-    check_bash_reads(command)
+    check_bash_writes(scannable, payload.get("cwd") or project_dir())
+    check_bash_reads(scannable)
     for pattern, reason in BASH_ASK:
-        if pattern.search(command):
+        if pattern.search(scannable):
             ask_human("Bash", command[:120], reason)
 
 

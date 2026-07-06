@@ -1,14 +1,14 @@
 ---
 id: 0009
 title: pre_tool_guard: false positive on dangerous-looking strings inside inert text (heredoc/quotes)
-status: open
+status: done
 priority: P3
 labels: [harness]
 depends: []
 spec: 
 assignee:
 created: 2026-07-05
-closed:
+closed: 2026-07-06
 ---
 
 ## Goal
@@ -37,4 +37,11 @@ first observed FP in normal use; fix only with fixture evidence both ways.
 
 ## Notes
 
-(Append progress notes, decisions, and dead ends here while working. Newest last.)
+- 2026-07-06 — Implemented strip_inert_text(): (1) git -m/--message quoted args
+  are blanked before scanning, EXCEPT double-quoted ones containing $( or `
+  (command substitution executes — stays visible); (2) heredoc bodies are
+  removed only when nothing feeds a heredoc/pipe into a shell — `bash <<EOF`
+  and `cat <<EOF | sh` keep their bodies scannable. sh -c '...' args are never
+  stripped. Bonus find while testing: `rm -rf $HOME` at the end of a $()
+  substitution was never denied (missing `)` in the target lookahead) — fixed.
+  Evidence: 8 fixture tests both directions (InertTextTest), all gates pass.

@@ -295,6 +295,49 @@ class PreToolGuardBashWriteTest(BashGuardTest):
             self.assert_allowed(cmd)
 
 
+class InertTextTest(BashGuardTest):
+    """Dangerous-LOOKING strings in inert positions must not trip the guards,
+    while genuinely executable spellings must keep tripping them (issue 0009)."""
+
+    def test_allows_commit_messages_describing_dangerous_commands(self):
+        for cmd in (
+            "git commit -m 'docs: never run rm -rf $HOME'",
+            'git commit -m "guard rm -rf ${HOME} and git push -f origin main"',
+            'git commit -am "fix: deny rm -rf /"',
+            "git tag -a v1 -m 'pre rm -rf ~ cleanup era'",
+            'git commit -m "a" -m "b: rm -rf /"',
+        ):
+            self.assert_allowed(cmd)
+
+    def test_allows_heredoc_commit_message_with_dangerous_text(self):
+        self.assert_allowed(
+            "git commit -m \"$(cat <<'EOF'\n"
+            "fix: catch rm -rf ${HOME} variants\n"
+            "- also git push -f origin main\n"
+            'EOF\n)"'
+        )
+
+    def test_allows_dangerous_text_in_plain_heredoc_to_file(self):
+        self.assert_allowed("cat > notes.txt <<'EOF'\nnever run rm -rf $HOME\nEOF")
+
+    def test_still_denies_heredoc_fed_to_shell(self):
+        self.assert_denied("bash <<EOF\nrm -rf $HOME\nEOF")
+        self.assert_denied("cat <<EOF | sh\nrm -rf ~\nEOF")
+
+    def test_still_denies_sh_dash_c(self):
+        self.assert_denied("sh -c 'rm -rf $HOME'")
+
+    def test_still_denies_command_substitution_in_message(self):
+        self.assert_denied('git commit -m "$(rm -rf $HOME)"')
+
+    def test_still_denies_real_command_next_to_inert_message(self):
+        self.assert_denied("git commit -m 'cleanup' && rm -rf ~")
+
+    def test_heredoc_write_target_still_guarded(self):
+        # Stripping the body must not hide the redirect target in front of it.
+        self.assert_denied("cat > .env <<'EOF'\nAPI_KEY=x\nEOF")
+
+
 class LogRotationTest(TmpProjectTest):
     def test_oversized_log_rotates_before_append(self):
         audit = os.path.join(self.logs, "bash-audit.jsonl")
