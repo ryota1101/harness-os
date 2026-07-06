@@ -35,6 +35,34 @@ def head_of_file(path, max_lines=40):
         return ""
 
 
+def hook_health_warning(root):
+    """Surface recent hook_internal_error records at session start.
+
+    Every hook fails open by design, so a crashing guard silently stops
+    guarding — one JSONL line is the only trace. Counting those lines here
+    turns a silent failure into something the next session must look at.
+    """
+    findings = []
+    for name in ("hooks.jsonl", "hooks.jsonl.1"):
+        path = os.path.join(root, ".claude", "logs", name)
+        try:
+            with open(path, encoding="utf-8") as f:
+                lines = f.readlines()[-400:]
+        except OSError:
+            continue
+        for line in lines:
+            if '"hook_internal_error"' in line:
+                findings.append(line.strip())
+    if not findings:
+        return ""
+    latest = findings[-1][:300]
+    return (
+        f"WARNING: {len(findings)} hook_internal_error record(s) in recent hook "
+        "logs — a fail-open hook may have stopped guarding. Inspect "
+        f".claude/logs/hooks.jsonl before trusting the gates. Latest: {latest}"
+    )
+
+
 def codemap_freshness(root):
     codemap = os.path.join(root, "docs", "codemap.json")
     if not os.path.isfile(codemap):
@@ -66,6 +94,10 @@ def main() -> None:
     payload = read_stdin_json()
     root = project_dir()
     sections = []
+
+    health = hook_health_warning(root)
+    if health:
+        sections.append("## Hook health\n" + health)
 
     status = head_of_file(os.path.join(root, "docs", "STATUS.md"))
     if status:

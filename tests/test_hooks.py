@@ -456,6 +456,36 @@ class LogRotationTest(TmpProjectTest):
         self.assertFalse(os.path.exists(audit + ".1"))
 
 
+class SessionContextHealthTest(TmpProjectTest):
+    """Fail-open means a crashing guard silently stops guarding; the session
+    context must surface hook_internal_error records so the failure is seen."""
+
+    def start_session(self) -> str:
+        payload = {"hook_event_name": "SessionStart", "source": "startup"}
+        res = run_hook("session_context.py", payload, self.dir)
+        self.assertEqual(res.returncode, 0, res.stderr)
+        out = json.loads(res.stdout)
+        return out["hookSpecificOutput"]["additionalContext"]
+
+    def test_warns_on_recent_hook_internal_error(self):
+        rec = {
+            "ts": "2026-07-06T00:00:00+00:00",
+            "event": "hook_internal_error",
+            "error": "SyntaxError('boom')",
+            "script": "pre_tool_guard.py",
+        }
+        with open(os.path.join(self.logs, "hooks.jsonl"), "w", encoding="utf-8") as f:
+            f.write(json.dumps(rec) + "\n")
+        context = self.start_session()
+        self.assertIn("hook_internal_error", context)
+        self.assertIn("fail-open", context)
+
+    def test_silent_when_hooks_are_healthy(self):
+        with open(os.path.join(self.logs, "hooks.jsonl"), "w", encoding="utf-8") as f:
+            f.write(json.dumps({"event": "pretool_deny"}) + "\n")
+        self.assertNotIn("hook_internal_error", self.start_session())
+
+
 class PreToolGuardWriteTest(TmpProjectTest):
     def test_denies_env_write(self):
         payload = {
