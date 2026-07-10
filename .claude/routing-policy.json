@@ -1,0 +1,87 @@
+{
+  "$comment": "Declarative routing policy for the model/effort router (docs/specs/model-effort-router/design.md v0.3). Read by .claude/hooks/router_dispatch.py, verify_and_escalate.py, router_cost_logger.py and scripts/gen_agent_variants.py. Domains are evaluated in order — keyword-forced domains stay first. Rung 0 is Sonnet 5 everywhere except security (Opus-first per design §3.2); escalation happens only after a verification failure. mode: observe = log only, dispatch = rewrite without escalation, full = rewrite + verify + escalate. Ladders reflect the 2026-07 Sonnet 5 / Opus 4.8 cost-performance data; review monthly against .claude/logs/router-cost.jsonl.",
+  "version": "2026-07-08",
+  "mode": "full",
+  "variant_separator": "@",
+  "variants": {
+    "sonnet": { "model": "claude-sonnet-5" },
+    "sonnet-max": { "model": "claude-sonnet-5", "effort": "max" },
+    "opus": { "model": "claude-opus-4-8", "effort": "high" }
+  },
+  "domains": {
+    "security": {
+      "match": {
+        "subagent_types": ["security-reviewer"],
+        "keywords": [
+          "exploit",
+          "vulnerability",
+          "pentest",
+          "penetration test",
+          "cve-",
+          "脆弱性",
+          "エクスプロイト",
+          "ペネトレーション",
+          "ペンテスト",
+          "攻撃コード",
+          "侵入テスト"
+        ]
+      },
+      "ladder": ["{base}@opus"],
+      "verify": { "type": "none" },
+      "note": "Sonnet 5 は攻撃的セキュリティ非対応 — 初手 Opus 固定、監査ログのみ (design §9)"
+    },
+    "review": {
+      "match": {
+        "subagent_types": ["code-reviewer", "spec-auditor", "verifier"]
+      },
+      "ladder": ["{base}@sonnet", "{base}@opus"],
+      "verify": { "type": "content_min_chars", "min_chars": 80 },
+      "note": "知識労働系は Sonnet 5 で Opus 同等 (design §1) — 実質空の応答のみ失敗扱いで Opus へ 1 段"
+    }
+  },
+  "default_domain": null,
+  "escalation": {
+    "max_attempts_per_rung": 1,
+    "verification_failures_to_escalate": 1,
+    "max_env_attempts": 2,
+    "max_total_attempts": 4
+  },
+  "env_error_patterns": [
+    "401 Unauthorized",
+    "403 Forbidden",
+    "Permission denied",
+    "AccessDenied",
+    "credential",
+    "token expired",
+    "login required",
+    "not authenticated",
+    "SSO session",
+    "ECONNREFUSED",
+    "ECONNRESET",
+    "ETIMEDOUT",
+    "ENOTFOUND",
+    "Could not resolve host",
+    "TLS handshake",
+    "command not found",
+    "ModuleNotFoundError",
+    "Cannot find module",
+    "ENOENT",
+    "port already in use",
+    "No space left",
+    "disk full",
+    "\\b429\\b",
+    "rate.?limit",
+    "quota exceeded",
+    "overloaded_error",
+    "認証(エラー|に失敗|切れ)",
+    "権限(エラー|不足|があ?りません)",
+    "接続(できません|が拒否|に失敗|タイムアウト)",
+    "タイムアウトしました",
+    "レート制限",
+    "クォータ超過",
+    "モジュールが見つかりません",
+    "コマンドが見つかりません",
+    "ネットワークエラー",
+    "ディスク容量"
+  ]
+}

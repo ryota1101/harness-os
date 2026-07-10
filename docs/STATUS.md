@@ -2,48 +2,60 @@
 
 # Status
 
-updated: 2026-07-06
+updated: 2026-07-09
 
 ## Now
 
-- Harness hardening is DONE for this round (external review 78/100 — all 7 actionable
-  points closed as issues 0009-0014 + docs; 0015 deferred with rationale).
-  **Next milestone: prove the harness on a real application** — run one feature
-  through the full L tier (/spec -> /design -> /work -> /review -> /ship).
-- checks.py now runs 4 real gates: ruff check, ruff format --check, codemap
-  freshness (content digest), harness tests (68 tests). CI = same command,
-  CHECKS_STRICT=1.
+- **Model/effort router is LIVE (mode=full), reviewed, findings fixed, and
+  ready for /ship** — issue 0016 in `review`, awaiting the human /ship gate
+  (CLAUDE.md rule 10; not auto-mergeable). Multi-agent review (code-reviewer/
+  security-reviewer/spec-auditor) found and fixed 2 P1s (cross-task state
+  hijack in the fallback matcher; Hook 3 verification/failure_class fields
+  broken) + 1 P2 (two escalation caps declared but unread) + 2 P3s (path
+  traversal in name-derived paths, fixed; keyword-forced Opus cost exposure,
+  by design, not fixed). 37/37 router tests pass, full checks.py green,
+  re-verified live end-to-end after the fixes (router-cost.jsonl now shows
+  correct verification="pass").
+- checks.py runs 5 real gates: ruff check/format, codemap freshness,
+  router-variants freshness, harness tests (105 tests). CI = same command.
 
 ## Next
 
-- Build the first real app feature with the harness (proves S/M/L tiers, TDD flow,
-  review stack). Issue 0001 (app toolchain entries) folds into this.
-- Issue 0003 — router Phase 0: verify updatedInput/PostToolUse/variant-frontmatter behavior.
-- Issue 0004 — least-privilege cloud credentials doc. Issue 0002 — ARCHITECTURE.md
-  once real code exists. Issue 0015 — issue.py locking (only if parallel agents become real).
+- **Human /ship approval for issue 0016** (settings.json/hooks diff —
+  harness-critical, needs explicit sign-off per CLAUDE.md's pre-merge gate).
+- Build the first real app feature with the harness (proves S/M/L tiers, TDD
+  flow, review stack). Issue 0001 folds into this; router-cost.jsonl baseline
+  accumulates as a side effect.
+- Issue 0004 — least-privilege cloud credentials doc. Issue 0002 —
+  ARCHITECTURE.md once real code exists. Issue 0015 — issue.py locking.
 
 ## Recently done
 
-- 2026-07-06 — External review (78/100) fully triaged; 7 fixes shipped, one commit each:
-  real gates: ruff + format + codemap digest in toolchain, CI strict on skipped tools (0010);
-  Stop gate sees Bash-written files (`cat > app.py` now logged), CLAUDE.md states the
-  block-once nudge semantics honestly (0011); parity test pins settings.json Read denies
-  to PROTECTED_READ (0012); guard no longer trips on prose in commit messages/heredocs,
-  and rm-in-$(...) is now denied (0009); evidence timestamps are aware UTC, parsed not
-  string-compared (0013); SessionStart warns when a fail-open hook has crashed (0014);
-  README concurrency claims toned down, tier table canonicalized to CLAUDE.md.
-  Test suite 44 -> 68.
-- 2026-07-05 — Audit follow-ups 0005-0008: log rotation + bounded stop-gate scans;
-  issue.py lint (dangling/circular/duplicate deps); codemap content-digest freshness;
-  MCP pre-approval in checked-in settings.json.
-- 2026-07-05 — Guard-bypass audit: bash write/read spellings denied; force-push and
-  rm -rf variants caught; Stop gate shipped; /go dispatcher; repo under git.
-- 2026-07-04 — Cloud-CLI escalations; router design v0.2.
-- 2026-06-12 — Harness scaffolded.
+- 2026-07-09 — Router diff reviewed (3 agents, direct parallel dispatch after
+  the review-pipeline workflow stalled/failed on scoping). Fixed: state-store
+  fallback now gated by an `awaiting_redispatch` token (was hijacking/
+  deleting unrelated tasks' escalation state); Hook 3 telemetry now sourced
+  from a one-shot verdict file instead of the (often already-cleared) state
+  history; `max_attempts_per_rung`/`verification_failures_to_escalate` now
+  load-bearing; path-traversal guards on all name-derived agent file paths.
+  11 new regression tests (26 -> 37 router tests).
+- 2026-07-08 — Router implemented and live (0016): Hooks 1-3, routing-
+  policy.json (EN+JA), gen_agent_variants.py + 7 variants, toolchain
+  freshness gate. Two traps found: stdin tool_name is "Agent" not "Task";
+  hook scripts need chmod +x — both fail silently.
+- 2026-07-08 — Router Phase 0 verified on real Claude Code v2.1.202 (0003,
+  done): updatedInput rewrite, exit-2 re-dispatch, variant frontmatter all
+  confirmed working. Design doc -> v0.3.
+- 2026-07-06 — External review (78/100) triaged; 7 fixes shipped (0009-0014).
+- 2026-07-05 — Audit follow-ups 0005-0008; guard-bypass audit; Stop gate.
 
 ## Risks / Blockers
 
-- The harness is still unproven on real application code — every gate has only ever
-  gated the harness itself. First L-tier feature is the test.
-- Router design depends on one unverified hook behavior (updatedInput rewriting Task
-  subagent_type) — resolve via issue 0003 before building Hooks 1/2.
+- The harness is still unproven on real application code — every gate has
+  only ever gated the harness itself. First L-tier feature is the test.
+- Router's fallback state matcher is narrowed but not fully exclusive: two
+  concurrently-escalating tasks on the same base agent, both awaiting
+  redispatch, could theoretically cross-match (design §11 item 5) — no known
+  trigger path yet, documented as an accepted residual risk.
+- Router review-domain verifier is shallow (content length only) until real
+  app domains (coding w/ checks.py) come online with the first app feature.

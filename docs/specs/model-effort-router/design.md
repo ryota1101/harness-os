@@ -1,11 +1,21 @@
 # Model/Effort Router 設計書
 ## Claude Code Hooks によるモデル・effort 自動ルーティング & エスカレーション
 
-- **版数**: v0.2 (Draft)
-- **作成日**: 2026-07-02 / 最終更新: 2026-07-04
+- **版数**: v0.3 (Phase 0 検証済み)
+- **作成日**: 2026-07-02 / 最終更新: 2026-07-07
 - **status**: draft
 - **対象**: Router + Sub-agents 構成の harness platform への組み込み
 - **前提バージョン**: Claude Code v2.1.x 以降(サブエージェント frontmatter の `model` / `effort`、PreToolUse `updatedInput`、SubagentStop 対応版)
+
+### v0.2 からの変更点(Phase 0 実機検証の結果、2026-07-07, Claude Code v2.1.202)
+
+1. **Task はデフォルト非同期起動**(v2.1 系)。PostToolUse(Task) はサブエージェント起動直後
+   (`status: "async_launched"`)に発火し、検証材料が存在しない。→ **Hook 1 が updatedInput で
+   `run_in_background: false` を併せて注入**し、エスカレーション対象ドメインの Task を同期化する
+   (§4)。同期化すると PostToolUse は完了後(`status: "completed"`、content / resolvedModel /
+   usage 入り)に発火し、v0.2 の Hook 2 設計がそのまま成立する。
+2. ディスパッチツールの実名は "Agent"(matcher の "Task" はエイリアス)。詳細 §10.1 発見 #6。
+3. 検証詳細と観測スキーマは §10.1 に記録。
 
 ### v0.1 からの変更点
 
@@ -173,7 +183,7 @@ Hook 1 は `tool_input.subagent_type` を rung に応じたバリアント名に
   "hooks": {
     "PreToolUse": [
       {
-        "matcher": "Task",
+        "matcher": "Task|Agent",
         "hooks": [
           {
             "type": "command",
@@ -205,6 +215,9 @@ stdin JSON 読込
   │
   └─ [出力] hookSpecificOutput.updatedInput で
        tool_input.subagent_type をバリアント名に書き換え
+       + エスカレーション可能ドメイン(ladder 2 段以上)では
+         run_in_background: false を注入して Task を同期化
+         (Phase 0 発見 #1: 非同期のままだと Hook 2 に検証材料が届かない)
 ```
 
 ### 出力例
@@ -248,7 +261,7 @@ stdin JSON 読込
   "hooks": {
     "PostToolUse": [
       {
-        "matcher": "Task",
+        "matcher": "Task|Agent",
         "hooks": [
           {
             "type": "command",
@@ -286,8 +299,12 @@ stdin JSON 読込 (tool_input, tool_response)
        │           (エスカレーションも再試行もしない。人間ゲートへ)
        │
        ├─ capability_failure
+       │    ├─ 同一 rung での再試行余地がある (rung_attempts < max_attempts_per_rung
+       │    │  かつ < verification_failures_to_escalate)
+       │    │    → state file: rung_attempts++ / 失敗理由を記録
+       │    │    → stderr: 同一 rung での再ディスパッチ指示 → exit 2
        │    ├─ ladder に次の rung がある
-       │    │    → state file: rung++ / 失敗理由を記録
+       │    │    → state file: rung++ / rung_attempts リセット / 失敗理由を記録
        │    │    → stderr: "検証失敗: <理由>。同一タスクを同一 prompt で
        │    │       再ディスパッチせよ。次回はルーターが上位構成を自動選択する"
        │    │    → exit 2
@@ -306,6 +323,7 @@ stdin JSON 読込 (tool_input, tool_response)
   2. state file の `total_attempts`(環境・能力を合算した絶対上限、例: 4)で強制終了
   3. 環境エラーは `max_env_attempts`(例: 2)で独立に打ち切り、人間へ(§6)
 - 検証スクリプト自体の実行時間が長い(テストスイート等)場合、timeout 120s で足りるかをドメインごとに調整する。テストが重いリポジトリでは「変更ファイルに対応するテストだけ」に絞る解決を先に済ませること。timeout 超過は verifier_error 扱い(fail-open)であり、エスカレーションのトリガーにしない。
+- **レビュー起因の修正(2026-07-09)**: `max_attempts_per_rung` / `verification_failures_to_escalate`(§3.2)は当初 policy JSON に宣言されているだけで、どのフックからも読まれていなかった(初回の capability_failure で無条件に rung++ していた)。両フィールドの既定値がいずれも 1 だったため挙動は偶然一致していたが、運用者が調整しても無視される死んだ設定だった。実装を修正し、`rung_attempts`(rung ごとにリセットされるカウンタ)がこの 2 つのしきい値のいずれかに達するまでは同一 rung で再試行し、達した時点で rung++ するようにした(§3.2 の「閾値チューニングをデプロイなしで回す」という設計意図を実際に満たす)。
 
 ---
 
@@ -358,7 +376,7 @@ verifier の失敗出力(stderr / テストログ / tool_response)を正規表�
   "hooks": {
     "PostToolUse": [
       {
-        "matcher": "Task",
+        "matcher": "Task|Agent",
         "hooks": [
           {
             "type": "command",
@@ -394,6 +412,7 @@ verifier の失敗出力(stderr / テストログ / tool_response)を正規表�
 
 - `resolvedModel` を必ず記録する(availableModels 制約等で要求モデルと実行モデルがズレるケースの検出)。
 - `async: true` でメインループをブロックしない。
+- **レビュー起因の修正(2026-07-09)**: 当初実装は `verification`/`failure_class` を Hook 2 が state file の `history` に書いた内容から拾おうとしていたが、成功時は Hook 2 が state file 自体を削除するため `verification` は常に null になり、`failure_class` に至ってはどのパスでも Hook 3 に転記されず**フィールド自体が存在しなかった**(§7 の月次ループが機能しない不具合)。修正: Hook 2 が pass/fail いずれの場合も `agent_id` をキーにした一発読み切りの verdict ファイル(`.claude/router-state/<session>/verdict-<agent_id>.json`)を書き、Hook 3 がそれを読んで削除する。escalation state のライフサイクル(成功時にリセット/削除される)と、個々のディスパッチの検証結果というテレメトリを分離した。`rung` も同じ理由で state 依存をやめ、`variant` を policy の ladder に照合して直接算出する(成功してリセットされた state からは元の rung が読めないため)。
 
 ### このログで回す運用ループ(月次)
 
@@ -426,7 +445,13 @@ verifier の失敗出力(stderr / テストログ / tool_response)を正規表�
 - カウントのスコープは**タスク単位(task_fingerprint ごと)**。セッション通算ではない。あるタスクの失敗が別タスクの rung に影響することはない。セッション全体の安全弁は `total_attempts`(タスクごとの絶対上限)と、Hook 3 のコストログ監視。
 - **成功時のリセット**: verification pass で該当タスクの rung / env_attempts / total_attempts をすべて 0 に戻す。次回の類似タスクは再び最安構成から始まる。
 - **同一タスクの再ディスパッチを prompt hash で同定する**のがこの設計の急所。main agent が再試行時に prompt を書き換えると fingerprint がズレて rung=0 に戻る。対策として、Hook 2 の stderr メッセージで「再ディスパッチ時は元の prompt を変更するな。補足は description に書け」と main agent に指示し、さらに Hook 1 側で「fingerprint 不一致だが agent_type と時間近接が同じ」場合のフォールバック照合(直近 5 分以内の同 type 失敗レコード)を持つ。
-- SessionEnd フックで state ディレクトリを掃除(7 日超は削除)。
+- SessionEnd フックで state ディレクトリを掃除(7 日超は削除)。実装は SessionEnd フックではなく、Hook 1 の毎ディスパッチ末尾で日和見的に同等の TTL 掃除を行う(`prune_states()`)。機能的には等価(7 日超のファイルは次にどこかが呼ばれた時点で消える)だが、二度とディスパッチが来ないセッションでは掃除が起きない差分がある(review で指摘、意図的なトレードオフとして許容)。
+
+### 8.1 レビュー起因の修正(2026-07-09, issue 0016 review)
+
+実装後の multi-agent レビューで、上記フォールバック照合に**重大な設計不備**が見つかった: 当初実装は「同じ base agent + 直近 5 分以内 + エスカレーション中(rung>0 または env_attempts>0)」のみで照合していた。これは「reword された再ディスパッチ」と「たまたま同じ base agent に飛んだ無関係な別タスク」を区別できず、後者が前者の state を横取りしてルング0以外に誤ルーティングされ、かつ元タスクの state file が削除される(§8 の「あるタスクの失敗が別タスクの rung に影響することはない」という不変条件への違反)。
+
+修正: `awaiting_redispatch` フラグを state に追加。Hook 2 が exit 2 で再ディスパッチを指示する**直前**にのみ `true` をセットし、Hook 1 は state を実際のディスパッチに使った**直後**に `false` へ戻す。フォールバック照合はこのフラグが `true` の record にのみヒットする — 「Hook 2 が再ディスパッチを要求してから、main agent がまだそれを実行していない」という短い窓だけが対象になり、無関係な同時多発タスクを巻き込まなくなった(完全な排他ではない: 同じ base agent が同時に複数エスカレーション中かつ両方が再ディスパッチ待ちの場合の理論的な取り違えは残るが、5 分ウィンドウ全体から「直近の redispatch 指示 1 件」まで露出を大幅に縮小)。
 
 ---
 
@@ -435,6 +460,7 @@ verifier の失敗出力(stderr / テストログ / tool_response)を正規表�
 - security ドメインの keywords マッチは **deny ではなく Opus 固定 + 監査ログ**。業務上正当なタスク(セキュアコーディングレビュー等)をブロックしない。攻撃的タスクそのものの可否判断はフックの責務外(組織ポリシー/モデル側ガードレールの層)
 - フックスクリプトは `settings.json`(git 管理)から参照し、スクリプト本体もリポジトリ管理でレビュー対象にする。settings.local.json での個人上書きは routing-policy には認めない(コスト統制が崩れるため)
 - ZDR 前提の org では Fable 5 を ladder に入れない(そもそも ZDR org からは serve されない)
+- **subagent_type はプロンプトインジェクション経由で main agent が攻撃者の意図した値を Task に渡す可能性があり、信頼境界の外側の入力として扱う**(security review, 2026-07-09)。この値からエージェント名を組み立ててファイルパスに変換する箇所(`.claude/agents/<name>.md` の解決、`gen_agent_variants.py` の生成先)はすべてパストラバーサル対策(`../` 等を含む名前を拒否)を通す。keyword マッチによる Opus 強制ルーティング自体(上記)は設計どおりで対処不要だが、コスト増幅のベクトルにはなり得る点は認識しておく。
 
 ---
 
@@ -442,13 +468,52 @@ verifier の失敗出力(stderr / テストログ / tool_response)を正規表�
 
 | Phase | 内容 | 完了条件 |
 |---|---|---|
-| 0. 仕様検証 (1-2 日) | (a) PreToolUse updatedInput で Task の subagent_type 書き換えが効くか(効かない場合 deny+reason 方式へ) (b) PostToolUse(Task) の exit 2 stderr が main agent に届き再ディスパッチを誘導できるか (c) バリアント .md の model/effort frontmatter が期待通り適用されるか | 3 点の実機挙動をメモ化 |
+| 0. 仕様検証 (1-2 日) | **完了 (2026-07-07)** — (a) PASS (b) PASS(要 run_in_background: false 注入) (c) PASS。詳細 §10.1 | 3 点の実機挙動をメモ化 ✓ |
 | 1. 観測のみ (1 週間) | Hook 3 のみ導入。現状のモデル/コスト分布のベースライン取得 | ドメイン別 $/task のベースライン |
 | 2. dispatch 導入 | Hook 1 + バリアント生成。エスカレーションなし・静的ルーティングのみ | ルーティング事故ゼロで 1 週間 |
 | 3. escalation 導入 | Hook 2 追加。**失敗トリアージ(§6)込みで**、coding ドメインのみで開始 | 偽エスカレーション率 < 20% |
 | 4. 全ドメイン展開 + 月次チューニング | policy JSON の閾値運用へ移行 | — |
 
-Phase 0 を飛ばさないこと。v0.1 の不確実点のうち effort 制御(frontmatter で可)と SubagentStop exit 2 の挙動(同一エージェント継続強制)はドキュメントで確定したが、updatedInput の Task フィールド別の書き換え可否は依然未確認。
+### 10.1 Phase 0 検証結果(2026-07-07, Claude Code v2.1.202, macOS / issue 0003)
+
+検証方法: スクラッチプロジェクトに PreToolUse(Task)/PostToolUse(Task)/SubagentStart/SubagentStop
+の全ログ取りフックと echo エージェント 3 種(base=haiku / -high=sonnet+effort high /
+@max=sonnet+effort max)を置き、`claude -p --output-format json` で実行して全フック stdin を記録。
+
+| # | 検証項目 | 結果 | 観測事実 |
+|---|---|---|---|
+| a | updatedInput で subagent_type 書き換え | **PASS** | Hook 1 が `echo-agent`→`echo-agent-high` に書き換え。SubagentStart の `agent_type` がバリアント名になり、バリアント側プロンプトの応答マーカー(`HIGH_PONG`)が返った |
+| b | PostToolUse(Task) exit 2 → 再ディスパッチ | **PASS**(条件付き) | 同期実行時のみ成立。stderr の指示どおり main が**同一 prompt・元の subagent_type** で 2 回目の Task を発行(PreToolUse ログ 2 件、prompt 一字一句同一) |
+| c | バリアント frontmatter の model/effort 適用 | **PASS** | tool_response の `resolvedModel: claude-sonnet-5`、SubagentStop の `effort: {"level": "high"}` / `{"level": "max"}` で確認 |
+
+追加の発見(設計に影響):
+
+1. **Task はデフォルト非同期**: 素の Task は `tool_response = {"isAsync": true, "status":
+   "async_launched", ...}` で即 PostToolUse が発火し、成果物・usage が無い。updatedInput で
+   `run_in_background: false` を注入すると同期になり、`status: "completed"` + `content` +
+   `resolvedModel` + `usage` が PostToolUse に届く(Hook 2 の前提条件)。
+2. **`@` 付きエージェント名は動作する**が、公式ドキュメントの name 制約は「小文字+ハイフン」。
+   将来バージョンで拒否されるリスクあり。生成スクリプトはサフィックス区切り文字を設定可能にする。
+3. **モデル非対応の effort レベルは黙って落ちる**: haiku + `effort: max` は SubagentStop で
+   `effort: null`(適用されず、エラーにもならない)。ladder 定義時はモデルが対応する effort
+   レベルのみ使うこと(sonnet: high/max は確認済み)。
+4. 観測スキーマ(フック実装が依存してよいフィールド):
+   - PreToolUse(Task) stdin: `tool_input.{subagent_type, prompt, description}`, `session_id`,
+     `permission_mode`, `transcript_path`
+   - PostToolUse(Task) stdin(同期時): `tool_response.{status, agentType, agentId, content[],
+     resolvedModel, totalDurationMs, totalTokens, usage}` と書き換え**後**の `tool_input`
+   - SubagentStart stdin: `agent_id`, `agent_type`
+   - SubagentStop stdin: `agent_id`, `agent_type`, `agent_transcript_path`,
+     `last_assistant_message`, `effort.level`
+5. ヘッドレス `claude -p --output-format json` の結果 JSON には `modelUsage`(モデル ID 別の
+   トークン/コスト内訳)があり、Phase 1 のベースライン取得にそのまま使える。
+6. **ディスパッチツールの実名は "Agent"**(v2.1 系)。settings の matcher は旧名 "Task" でも
+   エイリアスとして発火するが、**フック stdin の `tool_name` は "Agent"** で渡ってくる。
+   `tool_name == "Task"` でガードすると黙って素通りする(実装時に実際に踏んだ罠)。
+   matcher は `"Task|Agent"`、コード側は両名を受理すること。
+
+v0.1 の不確実点はすべて解消。updatedInput の Task フィールド書き換えは実機確認済みで、
+deny+reason フォールバック(§4)は不要になった。
 
 ---
 
@@ -458,3 +523,4 @@ Phase 0 を飛ばさないこと。v0.1 の不確実点のうち effort 制御(f
 2. **タスク分類の精度は subagent_type 規約に依存**: Router が type を雑に選ぶと全部 default_domain に落ちる。CLAUDE.md での規約徹底が前提条件
 3. **環境エラー判定は正規表現ベース**: 未知のエラーパターンは capability_failure に倒れる設計(§6)。月次レビューでパターンを育てる運用が前提
 4. **ベンチマーク前提の鮮度**: 本ポリシーの ladder は 2026-07 時点の Sonnet 5 / Opus 4.8 のコスト-性能グラフに基づく。モデル更新・価格改定(Sonnet 5 導入価格は 8/31 まで)のたびに policy JSON の見直しが必要
+5. **フォールバック照合(§8.1)は排他的ロックではない**: `awaiting_redispatch` により通常のタスク横取りは防げるが、同じ base agent が同時に 2 タスク以上エスカレーション中で、両方が再ディスパッチ待ちの状態が重なった場合、理論上はどちらの再試行がどちらの record にマッチするか取り違え得る。task_fingerprint に main agent 側の一意な呼び出し ID を含められるようになれば解消するが、現状の Task ツール stdin にその ID は無い(§10.1)

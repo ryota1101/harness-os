@@ -10,6 +10,7 @@
     { "name": "ruff", "command": ["ruff", "check", "."], "enabled": true },
     { "name": "ruff-format", "command": ["ruff", "format", "--check", "."], "enabled": true },
     { "name": "codemap-fresh", "command": ["python3", "scripts/codemap.py", "--check"], "enabled": true },
+    { "name": "router-variants-fresh", "command": ["python3", "scripts/gen_agent_variants.py", "--check"], "enabled": true },
     { "name": "eslint", "command": ["npx", "--no-install", "eslint", "."], "enabled": false }
   ],
   "typecheck": [

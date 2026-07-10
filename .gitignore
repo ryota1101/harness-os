@@ -16,6 +16,7 @@ CLAUDE.local.md
 .claude/settings.local.json
 .claude/logs/
 .claude/handoff/
+.claude/router-state/
 .claude/scheduled_tasks.lock
 .claude/__pycache__/
 .claude/hooks/__pycache__/
